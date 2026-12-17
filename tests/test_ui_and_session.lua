@@ -1,0 +1,394 @@
+local T = _G.IMTest
+local adapters = require("instant-mate.adapters")
+local config = require("instant-mate.config")
+local im = require("instant-mate")
+local ui_mod = require("instant-mate.ui")
+
+-- Ensure plugin commands are loaded
+vim.cmd("runtime plugin/instant-mate.lua")
+
+local function make_mock_adapter()
+  local calls = {
+    sent = {},
+    cancelled = 0,
+    closed = 0,
+    last_callbacks = nil,
+  }
+
+  local adapter = {
+    name = "mock",
+    display_name = "MockAgent",
+    binary = "mock-cli",
+    is_available = function()
+      return true
+    end,
+    create_session = function(_opts)
+      return {
+        send = function(_self, prompt, callbacks)
+          table.insert(calls.sent, prompt)
+          calls.last_callbacks = callbacks
+        end,
+        cancel = function(_self)
+          calls.cancelled = calls.cancelled + 1
+        end,
+        close = function(_self)
+          calls.closed = calls.closed + 1
+        end,
+      }
+    end,
+  }
+
+  return adapter, calls
+end
+
+local function reset_editor()
+  im.close()
+  vim.cmd("silent! only!")
+  vim.cmd("enew!")
+  vim.o.columns = 160
+  vim.o.lines = 40
+end
+
+local function has_buf_keymap(buf, mode, lhs)
+  local maps = vim.api.nvim_buf_get_keymap(buf, mode)
+  for _, m in ipairs(maps) do
+    if m.lhs == lhs then
+      return true
+    end
+  end
+  return false
+end
+
+T.test("plugin/instant-mate.lua registers user commands", function()
+  local cmds = vim.api.nvim_get_commands({})
+  T.assert_true(cmds.InstantMate ~= nil, ":InstantMate registered")
+  T.assert_true(cmds.InstantMateSelect ~= nil, ":InstantMateSelect registered")
+  T.assert_true(cmds.InstantMateClose ~= nil, ":InstantMateClose registered")
+end)
+
+T.test("right_split 2-pane UI layout, options, winbar, auto-resize, and VimResized", function()
+  reset_editor()
+  local mock, _ = make_mock_adapter()
+  adapters.register(mock)
+  im.setup({ default_agent = "mock" })
+
+  local editor_win = vim.api.nvim_get_current_win()
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "line 1", "line 2", "line 3" })
+
+  local sess = im.toggle()
+  T.assert_true(sess ~= nil, "session opened")
+  T.assert_eq(sess.state, "idle")
+
+  local out_win = sess.ui.output_win
+  local in_win = sess.ui.input_win
+  local out_buf = sess.ui.output_buf
+  local in_buf = sess.ui.input_buf
+
+  T.assert_true(vim.api.nvim_win_is_valid(out_win), "output win valid")
+  T.assert_true(vim.api.nvim_win_is_valid(in_win), "input win valid")
+  T.assert_eq(vim.api.nvim_get_current_win(), in_win, "focus starts in input pane")
+
+  -- Right split geometry: output_win is to the right of editor_win, input_win is below output_win
+  local ed_pos = vim.api.nvim_win_get_position(editor_win)
+  local out_pos = vim.api.nvim_win_get_position(out_win)
+  local in_pos = vim.api.nvim_win_get_position(in_win)
+  T.assert_true(out_pos[2] > ed_pos[2], "panel is to the right of editor")
+  T.assert_eq(out_pos[2], in_pos[2], "input and output share same right column")
+  T.assert_true(in_pos[1] > out_pos[1], "input is below output")
+
+  -- Width is 1/3 of 160 = 52 (>= min_width 48)
+  local expected_w = ui_mod.calc_width(config.get().ui)
+  T.assert_eq(expected_w, 52)
+  T.assert_eq(vim.api.nvim_win_get_width(out_win), 52)
+
+  -- Buffer/window options
+  T.assert_eq(vim.bo[out_buf].filetype, "markdown")
+  T.assert_eq(vim.bo[out_buf].buftype, "nofile")
+  T.assert_eq(vim.bo[out_buf].modifiable, false)
+  T.assert_eq(vim.wo[out_win].winfixwidth, true)
+  T.assert_eq(vim.wo[out_win].wrap, true)
+  T.assert_eq(vim.bo[in_buf].buftype, "nofile")
+  T.assert_eq(vim.bo[in_buf].modifiable, true)
+  T.assert_eq(vim.api.nvim_win_get_height(in_win), 4)
+
+  -- Winbar headers
+  T.assert_match(vim.wo[out_win].winbar, "instant%-mate %[mock%-cli%]")
+  T.assert_match(vim.wo[in_win].winbar, "Ask")
+
+  -- Input height auto-expands up to max_input_height (10)
+  vim.api.nvim_buf_set_lines(in_buf, 0, -1, false, { "1", "2", "3", "4", "5", "6", "7" })
+  sess.ui:resize_input()
+  T.assert_eq(vim.api.nvim_win_get_height(in_win), 7)
+  vim.api.nvim_buf_set_lines(in_buf, 0, -1, false, { "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12" })
+  sess.ui:resize_input()
+  T.assert_eq(vim.api.nvim_win_get_height(in_win), 10)
+
+  -- VimResized preserves 1/3 width
+  vim.o.columns = 180
+  vim.api.nvim_exec_autocmds("VimResized", {})
+  T.assert_eq(vim.api.nvim_win_get_width(out_win), 59)
+
+  im.close()
+  adapters.reset_defaults()
+end)
+
+T.test("Option A keymaps: no <Esc>, asymmetric q, i/a jump, Tab switch, gy code block yank, <C-c> streaming-only", function()
+  reset_editor()
+  local mock, calls = make_mock_adapter()
+  adapters.register(mock)
+  im.setup({ default_agent = "mock" })
+
+  local sess = im.toggle()
+  local out_buf = sess.ui.output_buf
+  local in_buf = sess.ui.input_buf
+  local out_win = sess.ui.output_win
+  local in_win = sess.ui.input_win
+
+  -- NEVER map <Esc> in either pane!
+  for _, mode in ipairs({ "n", "i", "x", "v" }) do
+    T.assert_false(has_buf_keymap(out_buf, mode, "<Esc>"), "output must not map <Esc> in " .. mode)
+    T.assert_false(has_buf_keymap(in_buf, mode, "<Esc>"), "input must not map <Esc> in " .. mode)
+  end
+
+  -- Asymmetric q: mapped in Output Normal, NOT mapped in Input Normal
+  T.assert_true(has_buf_keymap(out_buf, "n", "q"), "output maps q")
+  T.assert_false(has_buf_keymap(in_buf, "n", "q"), "input must NOT map q")
+
+  -- <Tab> switches panes
+  vim.cmd("stopinsert")
+  vim.api.nvim_set_current_win(in_win)
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Tab>", true, false, true), "mx", false)
+  T.assert_eq(vim.api.nvim_get_current_win(), out_win, "Tab moved input -> output")
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Tab>", true, false, true), "mx", false)
+  T.assert_eq(vim.api.nvim_get_current_win(), in_win, "Tab moved output -> input")
+
+  -- Output Normal `i` jumps to Input pane
+  vim.api.nvim_set_current_win(out_win)
+  vim.api.nvim_feedkeys("i", "mx", false)
+  T.assert_eq(vim.api.nvim_get_current_win(), in_win, "Output i jumped to input")
+  vim.cmd("stopinsert")
+
+  -- Output Normal `gy` yanks markdown code block under cursor
+  sess:submit("show code")
+  calls.last_callbacks.on_text_delta("Here is code:\n```lua\nlocal x = 42\nprint(x)\n```\nDone.")
+  calls.last_callbacks.on_done()
+
+  vim.api.nvim_set_current_win(out_win)
+  local out_lines = vim.api.nvim_buf_get_lines(out_buf, 0, -1, false)
+  local code_line_idx = nil
+  for i, l in ipairs(out_lines) do
+    if l == "local x = 42" then
+      code_line_idx = i
+      break
+    end
+  end
+  T.assert_true(code_line_idx ~= nil, "found code line")
+  vim.api.nvim_win_set_cursor(out_win, { code_line_idx, 0 })
+  local yanked = sess.ui:yank_code_block()
+  T.assert_eq(yanked, "local x = 42\nprint(x)")
+  T.assert_eq(vim.fn.getreg('"'), "local x = 42\nprint(x)")
+
+  -- <C-c> when idle does NOT cancel
+  T.assert_eq(sess.state, "idle")
+  local ctrl_c_maps = vim.api.nvim_buf_get_keymap(in_buf, "n")
+  local ctrl_c_map = nil
+  for _, m in ipairs(ctrl_c_maps) do
+    if m.lhs == "<C-C>" or m.lhs == "<C-c>" then
+      ctrl_c_map = m
+      break
+    end
+  end
+  T.assert_true(ctrl_c_map ~= nil and ctrl_c_map.callback ~= nil, "<C-c> mapping present")
+  local idle_ret = ctrl_c_map.callback()
+  T.assert_eq(idle_ret, "\3", "<C-c> passes through raw Ctrl-C when idle")
+  T.assert_eq(calls.cancelled, 0)
+
+  -- <C-c> while streaming cancels and keeps session open
+  sess:submit("second question")
+  T.assert_eq(sess.state, "streaming")
+  local stream_ret = ctrl_c_map.callback()
+  T.assert_eq(stream_ret, "", "<C-c> intercepts while streaming")
+  vim.wait(200, function()
+    return sess.state == "idle"
+  end, 10)
+  T.assert_eq(sess.state, "idle")
+  T.assert_eq(calls.cancelled, 1)
+  T.assert_true(sess:is_open(), "session stays open after cancel")
+
+  -- Output Normal `q` closes panel & ends session
+  vim.api.nvim_set_current_win(out_win)
+  vim.api.nvim_feedkeys("q", "mx", false)
+  T.assert_eq(im.get_session(), nil)
+  T.assert_eq(calls.closed, 1)
+  T.assert_false(vim.api.nvim_win_is_valid(out_win))
+  T.assert_false(vim.api.nvim_win_is_valid(in_win))
+
+  adapters.reset_defaults()
+end)
+
+T.test("WinClosed closes sibling pane and terminates session for both Output and Input panes", function()
+  reset_editor()
+  local mock, calls = make_mock_adapter()
+  adapters.register(mock)
+  im.setup({ default_agent = "mock" })
+
+  local editor_win = vim.api.nvim_get_current_win()
+
+  -- Case 1: :q on Input pane
+  local sess1 = im.toggle()
+  local out_win1 = sess1.ui.output_win
+  local in_win1 = sess1.ui.input_win
+  vim.cmd("stopinsert")
+  vim.api.nvim_set_current_win(in_win1)
+  vim.cmd("q")
+
+  T.assert_eq(im.get_session(), nil, "session cleared after :q on input")
+  T.assert_false(vim.api.nvim_win_is_valid(out_win1), "sibling output pane closed")
+  T.assert_eq(calls.closed, 1)
+  T.assert_eq(vim.api.nvim_get_current_win(), editor_win, "focus returned to editor")
+
+  -- Case 2: :q on Output pane
+  local sess2 = im.toggle()
+  local out_win2 = sess2.ui.output_win
+  local in_win2 = sess2.ui.input_win
+  vim.cmd("stopinsert")
+  vim.api.nvim_set_current_win(out_win2)
+  vim.cmd("q")
+
+  T.assert_eq(im.get_session(), nil, "session cleared after :q on output")
+  T.assert_false(vim.api.nvim_win_is_valid(in_win2), "sibling input pane closed")
+  T.assert_eq(calls.closed, 2)
+  T.assert_eq(vim.api.nvim_get_current_win(), editor_win, "focus returned to editor")
+
+  adapters.reset_defaults()
+end)
+
+T.test("smart toggle, follow-up Visual context attach, streaming lifecycle, and :InstantMateClose from editor", function()
+  reset_editor()
+  local mock, calls = make_mock_adapter()
+  adapters.register(mock)
+  im.setup({ default_agent = "mock" })
+
+  local editor_win = vim.api.nvim_get_current_win()
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, {
+    "local a = 1",
+    "local b = 2",
+    "local c = 3",
+    "return a + b + c",
+  })
+
+  -- 1. Open from Editor -> focuses Input
+  local sess = im.toggle()
+  T.assert_eq(vim.api.nvim_get_current_win(), sess.ui.input_win)
+
+  -- Turn 1 sends [Editor Context]
+  sess:submit("What does this do?")
+  T.assert_match(calls.sent[1], "%[Editor Context%]")
+  T.assert_match(calls.sent[1], "What does this do%?")
+
+  -- Tool running -> streaming -> done transitions
+  calls.last_callbacks.on_tool_event({ status = "running", name = "read_file", detail = "foo.lua" })
+  T.assert_eq(sess.state, "tool_running")
+  calls.last_callbacks.on_tool_event({ status = "done", name = "read_file", detail = "foo.lua" })
+  T.assert_eq(sess.state, "streaming")
+  calls.last_callbacks.on_text_delta("It adds three numbers.")
+  calls.last_callbacks.on_done()
+  T.assert_eq(sess.state, "idle")
+
+  -- Turn 2 without new Visual attach does NOT re-send context
+  sess:submit("Any edge cases?")
+  T.assert_eq(calls.sent[2], "Any edge cases?")
+  calls.last_callbacks.on_text_delta("None.")
+  calls.last_callbacks.on_done()
+
+  -- 2. Toggle while focused in Panel -> returns to Editor (session stays open!)
+  vim.cmd("stopinsert")
+  im.toggle()
+  T.assert_eq(vim.api.nvim_get_current_win(), editor_win)
+  T.assert_true(sess:is_open())
+
+  -- 3. Toggle while in Editor (Normal) -> returns to existing Input pane
+  im.toggle()
+  T.assert_eq(vim.api.nvim_get_current_win(), sess.ui.input_win)
+
+  -- 4. Go back to Editor, attach Visual selection via :2,3InstantMate -> attaches to EXISTING session
+  vim.cmd("stopinsert")
+  im.toggle()
+  T.assert_eq(vim.api.nvim_get_current_win(), editor_win)
+  vim.cmd("2,3InstantMate")
+  T.assert_eq(im.get_session(), sess, "same session reused on visual attach")
+  T.assert_eq(vim.api.nvim_get_current_win(), sess.ui.input_win)
+  T.assert_match(vim.wo[sess.ui.output_win].winbar, ":2%-3")
+
+  -- Turn 3 includes [Additional Editor Context] with lines 2-3
+  sess:submit("What about these two lines?")
+  T.assert_match(calls.sent[3], "%[Additional Editor Context%]")
+  T.assert_match(calls.sent[3], "%- Selected Lines: 2%-3")
+  T.assert_match(calls.sent[3], "local b = 2\nlocal c = 3")
+  calls.last_callbacks.on_done()
+
+  -- 5. Close from Editor via :InstantMateClose
+  vim.cmd("stopinsert")
+  im.toggle()
+  T.assert_eq(vim.api.nvim_get_current_win(), editor_win)
+  vim.cmd("InstantMateClose")
+  T.assert_eq(im.get_session(), nil)
+  T.assert_eq(calls.closed, 1)
+
+  adapters.reset_defaults()
+end)
+
+T.test("InstantMateSelect selects agent via vim.ui.select and opens session", function()
+  reset_editor()
+  local mock, _ = make_mock_adapter()
+  adapters.register(mock)
+  im.setup({ default_agent = "auto", agent_priority = { "mock" } })
+
+  local orig_select = vim.ui.select
+  vim.ui.select = function(items, _opts, on_choice)
+    on_choice(items[1])
+  end
+
+  local ok, err = pcall(function()
+    vim.cmd("InstantMateSelect")
+    local sess = im.get_session()
+    T.assert_true(sess ~= nil, "session opened via select")
+    T.assert_eq(sess.adapter.name, "mock")
+  end)
+
+  vim.ui.select = orig_select
+  im.close()
+  adapters.reset_defaults()
+
+  if not ok then
+    error(err)
+  end
+end)
+
+T.test("smart auto-scroll follows bottom when at bottom and pauses when scrolled up", function()
+  reset_editor()
+  local mock, calls = make_mock_adapter()
+  adapters.register(mock)
+  im.setup({ default_agent = "mock" })
+
+  local sess = im.toggle()
+  local out_win = sess.ui.output_win
+  local out_buf = sess.ui.output_buf
+
+  sess:submit("generate lines")
+  -- Start at bottom -> streaming should keep cursor at last line
+  local last_before = vim.api.nvim_buf_line_count(out_buf)
+  vim.api.nvim_win_set_cursor(out_win, { last_before, 0 })
+  calls.last_callbacks.on_text_delta("line A\nline B\nline C\nline D\nline E")
+  local total_mid = vim.api.nvim_buf_line_count(out_buf)
+  T.assert_eq(vim.api.nvim_win_get_cursor(out_win)[1], total_mid, "auto-scrolled to bottom")
+
+  -- Scroll up to line 1 -> streaming must NOT yank cursor back to bottom
+  vim.api.nvim_win_set_cursor(out_win, { 1, 0 })
+  calls.last_callbacks.on_text_delta("\nline F\nline G")
+  T.assert_eq(vim.api.nvim_win_get_cursor(out_win)[1], 1, "auto-scroll paused while reading top")
+
+  calls.last_callbacks.on_done()
+  im.close()
+  adapters.reset_defaults()
+end)
