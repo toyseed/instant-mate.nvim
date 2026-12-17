@@ -127,7 +127,7 @@
 이 함수에서 refresh token 만료 시 race condition 가능성이 있어?
 ```
 - Normal 모드(선택 영역 없음)인 경우 `Selected Lines` 대신 `Cursor Line: 42`와 파일 경로를 전달합니다.
-- 후속 턴(새 Visual 첨부가 없는 경우)에는 컨텍스트를 중복 전송하지 않고 사용자 질문만 전송합니다.
+- **실시간 컨텍스트 추적 (`track_cursor = true`)**: 패널이 열려 있는 동안 에디터에서 다른 파일로 이동하거나 커서/Visual 선택 영역을 바꾸면 상단 `winbar`가 실시간으로 갱신되며, 다음 질문 전송 시 직전 턴과 컨텍스트가 달라졌을 때만 새 컨텍스트를 자동으로 함께 전달합니다. 플로팅 창이나 특수 버퍼(`buftype ~= ""`)는 무시합니다.
 
 ---
 
@@ -246,6 +246,7 @@ require("instant-mate").setup({
     include_selection = true,
     around_cursor_lines = 20,
     include_diagnostics = true,
+    track_cursor = true,
   },
 
   agents = {

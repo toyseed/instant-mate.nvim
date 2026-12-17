@@ -439,3 +439,104 @@ T.test("winbar formatting adapts to narrow widths without left-clipping labels",
   T.assert_match(out_50, "10%-35")
   T.assert_match(out_50, "Thinking%.%.%.")
 end)
+
+T.test("live context tracks editor cursor, buffer switch, direct Visual jump, and ignores floats/special bufs", function()
+  reset_editor()
+  local mock, calls = make_mock_adapter()
+  adapters.register(mock)
+  im.setup({ default_agent = "mock" })
+
+  local tmpdir = vim.fn.tempname()
+  vim.fn.mkdir(tmpdir, "p")
+  local file_a = tmpdir .. "/alpha.lua"
+  local file_b = tmpdir .. "/beta.lua"
+  vim.fn.writefile({ "local a1 = 1", "local a2 = 2", "local a3 = 3", "local a4 = 4", "local a5 = 5" }, file_a)
+  vim.fn.writefile({ "local b1 = 10", "local b2 = 20", "local b3 = 30" }, file_b)
+
+  vim.cmd("edit " .. vim.fn.fnameescape(file_a))
+  local editor_win = vim.api.nvim_get_current_win()
+  vim.api.nvim_win_set_cursor(editor_win, { 1, 0 })
+
+  local sess = im.toggle()
+  local out_win = sess.ui.output_win
+  T.assert_match(vim.wo[out_win].winbar, "alpha%.lua:1")
+
+  -- Turn 1 on alpha.lua:1
+  sess:submit("turn 1")
+  T.assert_match(calls.sent[1], "%[Editor Context%]")
+  T.assert_match(calls.sent[1], "%- Cursor Line: 1")
+  calls.last_callbacks.on_done()
+
+  -- Move cursor in alpha.lua from line 1 to line 4 -> winbar updates live
+  vim.cmd("stopinsert")
+  vim.api.nvim_set_current_win(editor_win)
+  vim.api.nvim_win_set_cursor(editor_win, { 4, 0 })
+  vim.api.nvim_exec_autocmds("CursorMoved", { buffer = vim.api.nvim_win_get_buf(editor_win) })
+  T.assert_match(vim.wo[out_win].winbar, "alpha%.lua:4")
+
+  -- Return to panel and submit -> automatically sends updated cursor context
+  vim.api.nvim_set_current_win(sess.ui.input_win)
+  sess:submit("turn 2 after cursor move")
+  T.assert_match(calls.sent[2], "%[Additional Editor Context%]")
+  T.assert_match(calls.sent[2], "%- Cursor Line: 4")
+  calls.last_callbacks.on_done()
+
+  -- Bounce to editor without moving line 4, then back -> no duplicate context sent
+  vim.api.nvim_set_current_win(editor_win)
+  vim.api.nvim_set_current_win(sess.ui.input_win)
+  sess:submit("turn 3 same position")
+  T.assert_eq(calls.sent[3], "turn 3 same position")
+  calls.last_callbacks.on_done()
+
+  -- Switch to beta.lua line 2 -> winbar updates & next turn sends beta.lua:2
+  vim.api.nvim_set_current_win(editor_win)
+  vim.cmd("edit " .. vim.fn.fnameescape(file_b))
+  vim.api.nvim_win_set_cursor(editor_win, { 2, 0 })
+  vim.api.nvim_exec_autocmds("CursorMoved", { buffer = vim.api.nvim_win_get_buf(editor_win) })
+  T.assert_match(vim.wo[out_win].winbar, "beta%.lua:2")
+
+  -- Opening a floating nofile popup must NOT clobber tracked context
+  local float_buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[float_buf].buftype = "nofile"
+  local float_win = vim.api.nvim_open_win(float_buf, true, {
+    relative = "editor",
+    width = 20,
+    height = 5,
+    row = 1,
+    col = 1,
+  })
+  T.assert_match(vim.wo[out_win].winbar, "beta%.lua:2", "float window ignored by live context tracker")
+  vim.api.nvim_win_close(float_win, true)
+
+  vim.api.nvim_set_current_win(sess.ui.input_win)
+  sess:submit("turn 4 on beta")
+  T.assert_match(calls.sent[4], "%[Additional Editor Context%]")
+  T.assert_match(calls.sent[4], "beta%.lua")
+  T.assert_match(calls.sent[4], "%- Cursor Line: 2")
+  calls.last_callbacks.on_done()
+
+  -- Select lines 1-3 in Visual Line mode on beta.lua and jump straight to panel (WinLeave)
+  vim.api.nvim_set_current_win(editor_win)
+  vim.api.nvim_win_set_cursor(editor_win, { 1, 0 })
+  vim.cmd("normal! V2j")
+  vim.api.nvim_exec_autocmds("CursorMoved", { buffer = vim.api.nvim_win_get_buf(editor_win) })
+  T.assert_match(vim.wo[out_win].winbar, "beta%.lua:1%-3")
+
+  vim.api.nvim_set_current_win(sess.ui.input_win)
+  vim.cmd("normal! " .. vim.api.nvim_replace_termcodes("<Esc>", true, false, true))
+  sess:submit("turn 5 visual jump")
+  T.assert_match(calls.sent[5], "%[Additional Editor Context%]")
+  T.assert_match(calls.sent[5], "%- Selected Lines: 1%-3")
+  T.assert_match(calls.sent[5], "local b1 = 10")
+  T.assert_match(calls.sent[5], "local b3 = 30")
+  calls.last_callbacks.on_done()
+
+  -- Follow-up while staying in panel must NOT re-send cursor context
+  sess:submit("turn 6 stay in panel")
+  T.assert_eq(calls.sent[6], "turn 6 stay in panel")
+  calls.last_callbacks.on_done()
+
+  im.close()
+  adapters.reset_defaults()
+  vim.fn.delete(tmpdir, "rf")
+end)

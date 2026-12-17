@@ -13,6 +13,7 @@ local M = {}
 ---@field include_selection boolean
 ---@field around_cursor_lines integer
 ---@field include_diagnostics boolean
+---@field track_cursor boolean
 
 ---@class InstantMateAgentConfig
 ---@field cmd string
@@ -55,6 +56,7 @@ M.defaults = {
     include_selection = true,
     around_cursor_lines = 20,
     include_diagnostics = true,
+    track_cursor = true,
   },
 
   agents = {

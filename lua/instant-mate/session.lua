@@ -3,9 +3,12 @@ local ui_mod = require("instant-mate.ui")
 
 local M = {}
 
+local next_session_id = 0
+
 ---@alias InstantMateSessionState "idle"|"streaming"|"tool_running"|"closed"
 
 ---@class InstantMateSession
+---@field id integer
 ---@field state InstantMateSessionState
 ---@field cfg InstantMateConfig
 ---@field origin_win integer
@@ -16,6 +19,11 @@ local M = {}
 ---@field pending_context? InstantMateContext
 ---@field first_turn_sent boolean
 ---@field turn_count integer
+---@field _session_cwd string
+---@field _last_sent_signature? string
+---@field _force_send_pending boolean
+---@field _editor_dirty boolean
+---@field _augroup? integer
 ---@field _on_closed? fun()
 local Session = {}
 Session.__index = Session
@@ -23,6 +31,7 @@ Session.__index = Session
 ---@param opts { cfg: InstantMateConfig, origin_win: integer, adapter: InstantMateAdapter, context: InstantMateContext, on_closed?: fun() }
 ---@return InstantMateSession
 function M.create(opts)
+  next_session_id = next_session_id + 1
   local cfg = opts.cfg
   local adapter = opts.adapter
   local initial_ctx = opts.context
@@ -35,6 +44,7 @@ function M.create(opts)
   })
 
   local self = setmetatable({
+    id = next_session_id,
     state = "idle",
     cfg = cfg,
     origin_win = opts.origin_win,
@@ -45,6 +55,11 @@ function M.create(opts)
     pending_context = initial_ctx,
     first_turn_sent = false,
     turn_count = 0,
+    _session_cwd = initial_ctx.cwd,
+    _last_sent_signature = nil,
+    _force_send_pending = true,
+    _editor_dirty = false,
+    _augroup = nil,
     _on_closed = opts.on_closed,
   }, Session)
 
@@ -72,8 +87,100 @@ function M.create(opts)
     },
   })
 
+  self:_setup_context_tracking()
   self.ui:focus_input(true)
   return self
+end
+
+---@param winid? integer
+---@return boolean
+function Session:_is_trackable_editor_win(winid)
+  if not winid or self:is_panel_win(winid) then
+    return false
+  end
+  return context_mod.is_trackable_win(winid)
+end
+
+---@param winid integer
+---@param ev_name? string
+function Session:_sync_from_editor_win(winid, ev_name)
+  if self.state == "closed" or not self.cfg.context.track_cursor then
+    return
+  end
+  if not self:_is_trackable_editor_win(winid) then
+    return
+  end
+
+  self:set_origin_win(winid)
+
+  if context_mod.is_visual_mode() then
+    local ctx = context_mod.capture({ winid = winid, visual = true })
+    self.context = ctx
+    self.pending_context = ctx
+    self._force_send_pending = false
+    self._editor_dirty = false
+    if self.ui and self.ui:is_open() then
+      self.ui:set_context_label(context_mod.format_label(ctx))
+    end
+    return
+  end
+
+  -- When exiting Visual mode via <C-w>l, mouse click into the panel, or nvim_set_current_win,
+  -- Neovim fires ModeChanged before switching focus to the panel. Defer clearing pending_context
+  -- until the current tick settles: if focus stayed in the editor (e.g. user pressed <Esc>),
+  -- revert to cursor context; if focus moved into the panel, keep the Visual selection pinned.
+  if ev_name == "ModeChanged" and self.pending_context and self.pending_context.selection then
+    local pinned = self.pending_context
+    vim.schedule(function()
+      if self.state == "closed" or self.pending_context ~= pinned then
+        return
+      end
+      local cur = vim.api.nvim_get_current_win()
+      if self:_is_trackable_editor_win(cur) and not context_mod.is_visual_mode() then
+        self.pending_context = nil
+        self._force_send_pending = false
+        self._editor_dirty = true
+        if self.ui and self.ui:is_open() then
+          local label = context_mod.capture_label(cur, self._session_cwd)
+          if label ~= "" then
+            self.ui:set_context_label(label)
+          end
+        end
+      end
+    end)
+    return
+  end
+
+  self._editor_dirty = true
+  self.pending_context = nil
+  self._force_send_pending = false
+
+  if self.ui and self.ui:is_open() then
+    local label = context_mod.capture_label(winid, self._session_cwd)
+    if label ~= "" then
+      self.ui:set_context_label(label)
+    end
+  end
+end
+
+function Session:_setup_context_tracking()
+  if not self.cfg.context.track_cursor then
+    return
+  end
+
+  local group = vim.api.nvim_create_augroup("InstantMateSession_" .. tostring(self.id), { clear = true })
+  self._augroup = group
+
+  vim.api.nvim_create_autocmd({ "WinEnter", "BufEnter", "CursorMoved", "ModeChanged" }, {
+    group = group,
+    callback = function(ev)
+      if self.state == "closed" then
+        return
+      end
+      local winid = vim.api.nvim_get_current_win()
+      self:_sync_from_editor_win(winid, ev and ev.event or nil)
+    end,
+  })
 end
 
 ---@return boolean
@@ -109,12 +216,48 @@ function Session:attach_context(ctx)
   end
   self.context = ctx
   self.pending_context = ctx
+  self._force_send_pending = true
+  self._editor_dirty = false
   local label = context_mod.format_label(ctx)
   self.ui:set_context_label(label)
   if self.first_turn_sent then
     self.ui:append_notice("Attached context: " .. label)
   end
   self.ui:focus_input(true)
+end
+
+---@return InstantMateContext?
+function Session:_resolve_context_for_submit()
+  if self.pending_context then
+    local ctx = self.pending_context
+    local force = self._force_send_pending or not self.first_turn_sent
+    self.pending_context = nil
+    self._force_send_pending = false
+    self._editor_dirty = false
+
+    local sig = context_mod.signature(ctx)
+    if force or sig ~= self._last_sent_signature then
+      self._last_sent_signature = sig
+      return ctx
+    end
+    return nil
+  end
+
+  if self._editor_dirty and self.cfg.context.track_cursor and self:_is_trackable_editor_win(self.origin_win) then
+    self._editor_dirty = false
+    local fresh = context_mod.capture({ winid = self.origin_win })
+    self.context = fresh
+    if self.ui and self.ui:is_open() then
+      self.ui:set_context_label(context_mod.format_label(fresh))
+    end
+    local sig = context_mod.signature(fresh)
+    if sig ~= self._last_sent_signature then
+      self._last_sent_signature = sig
+      return fresh
+    end
+  end
+
+  return nil
 end
 
 ---@param text string
@@ -127,7 +270,7 @@ function Session:submit(text)
     return
   end
 
-  local ctx_to_send = self.pending_context
+  local ctx_to_send = self:_resolve_context_for_submit()
   local is_followup = self.first_turn_sent
   local full_prompt
   local attached_label = nil
@@ -137,7 +280,6 @@ function Session:submit(text)
       followup_attachment = is_followup,
     })
     attached_label = context_mod.format_label(ctx_to_send)
-    self.pending_context = nil
   else
     full_prompt = trimmed
   end
@@ -211,6 +353,11 @@ function Session:close(already_closed_win)
     return
   end
   self.state = "closed"
+
+  if self._augroup then
+    pcall(vim.api.nvim_del_augroup_by_id, self._augroup)
+    self._augroup = nil
+  end
 
   if self.adapter_session then
     pcall(function()

@@ -166,6 +166,75 @@ function M.is_visual_mode(mode)
   return m == "v" or m == "V" or m == "\22" or m == "vs" or m == "Vs" or m == "\22s"
 end
 
+---@param winid? integer
+---@return boolean
+function M.is_trackable_win(winid)
+  if not winid or not vim.api.nvim_win_is_valid(winid) then
+    return false
+  end
+  local win_cfg = vim.api.nvim_win_get_config(winid)
+  if win_cfg and win_cfg.relative and win_cfg.relative ~= "" then
+    return false
+  end
+  local bufnr = vim.api.nvim_win_get_buf(winid)
+  if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then
+    return false
+  end
+  local bt = vim.bo[bufnr].buftype or ""
+  return bt == ""
+end
+
+---Lightweight location label for frequent events (CursorMoved / BufEnter / ModeChanged)
+---without reading surrounding code or diagnostics on every keystroke.
+---@param winid integer
+---@param cwd_override? string
+---@return string
+function M.capture_label(winid, cwd_override)
+  if not winid or not vim.api.nvim_win_is_valid(winid) then
+    return ""
+  end
+  local bufnr = vim.api.nvim_win_get_buf(winid)
+  local abs_path = vim.api.nvim_buf_get_name(bufnr)
+  if abs_path == "" then
+    abs_path = nil
+  end
+
+  local cwd = cwd_override or M.detect_cwd(bufnr, abs_path)
+  local file_path = M.to_display_path(abs_path, cwd)
+  local cursor_line = (vim.api.nvim_win_get_cursor(winid)[1]) or 1
+
+  local ctx_cfg = config.get().context
+  if ctx_cfg.include_selection and winid == vim.api.nvim_get_current_win() and M.is_visual_mode() then
+    local vpos = vim.fn.getpos("v")
+    local cpos = vim.fn.getpos(".")
+    local s_line, e_line = vpos[2], cpos[2]
+    if s_line > 0 and e_line > 0 then
+      if s_line > e_line then
+        s_line, e_line = e_line, s_line
+      end
+      if s_line == e_line then
+        return string.format("%s:%d", file_path, s_line)
+      end
+      return string.format("%s:%d-%d", file_path, s_line, e_line)
+    end
+  end
+
+  return string.format("%s:%d", file_path, cursor_line)
+end
+
+---@param ctx? InstantMateContext
+---@return string
+function M.signature(ctx)
+  if not ctx then
+    return ""
+  end
+  local id = ctx.abs_path or ctx.file_path or tostring(ctx.bufnr or "")
+  if ctx.selection then
+    return string.format("sel:%s:%d-%d:%s", id, ctx.selection.start_line, ctx.selection.end_line, ctx.selection.text or "")
+  end
+  return string.format("cur:%s:%d", id, ctx.cursor_line or 0)
+end
+
 ---@param opts? { winid?: integer, bufnr?: integer, range?: { start_line: integer, end_line: integer }, visual?: boolean }
 ---@return InstantMateContext
 function M.capture(opts)
