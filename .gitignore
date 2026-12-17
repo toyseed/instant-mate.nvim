@@ -1,0 +1,13 @@
+# macOS
+.DS_Store
+
+# Neovim / Vim
+*.swp
+*.swo
+*~
+Session.vim
+nvim.log
+
+# Test / build artifacts
+.tests/
+*.log
