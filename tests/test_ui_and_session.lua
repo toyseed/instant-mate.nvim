@@ -365,7 +365,7 @@ T.test("InstantMateSelect selects agent via vim.ui.select and opens session", fu
   end
 end)
 
-T.test("smart auto-scroll follows bottom when at bottom and pauses when scrolled up", function()
+T.test("new question scrolls to top of output viewport without auto-scrolling during streaming", function()
   reset_editor()
   local mock, calls = make_mock_adapter()
   adapters.register(mock)
@@ -375,18 +375,40 @@ T.test("smart auto-scroll follows bottom when at bottom and pauses when scrolled
   local out_win = sess.ui.output_win
   local out_buf = sess.ui.output_buf
 
-  sess:submit("generate lines")
-  -- Start at bottom -> streaming should keep cursor at last line
-  local last_before = vim.api.nvim_buf_line_count(out_buf)
-  vim.api.nvim_win_set_cursor(out_win, { last_before, 0 })
-  calls.last_callbacks.on_text_delta("line A\nline B\nline C\nline D\nline E")
-  local total_mid = vim.api.nvim_buf_line_count(out_buf)
-  T.assert_eq(vim.api.nvim_win_get_cursor(out_win)[1], total_mid, "auto-scrolled to bottom")
+  local function get_topline()
+    return vim.api.nvim_win_call(out_win, function()
+      return vim.fn.winsaveview().topline
+    end)
+  end
 
-  -- Scroll up to line 1 -> streaming must NOT yank cursor back to bottom
-  vim.api.nvim_win_set_cursor(out_win, { 1, 0 })
-  calls.last_callbacks.on_text_delta("\nline F\nline G")
-  T.assert_eq(vim.api.nvim_win_get_cursor(out_win)[1], 1, "auto-scroll paused while reading top")
+  -- Turn 1: question pinned to top; long streaming response does NOT auto-scroll
+  sess:submit("first question")
+  T.assert_eq(get_topline(), 1, "turn 1 starts at top line 1")
+  T.assert_eq(vim.api.nvim_win_get_cursor(out_win)[1], 1, "turn 1 cursor at line 1")
+
+  local many = {}
+  for i = 1, 60 do
+    table.insert(many, "answer line " .. tostring(i))
+  end
+  calls.last_callbacks.on_text_delta(table.concat(many, "\n"))
+  T.assert_eq(get_topline(), 1, "streaming does not move topline")
+  T.assert_eq(vim.api.nvim_win_get_cursor(out_win)[1], 1, "streaming does not move cursor")
+  calls.last_callbacks.on_done()
+
+  -- Turn 2: new question snaps to top of output viewport
+  local before_turn2 = vim.api.nvim_buf_line_count(out_buf)
+  sess:submit("second question")
+  local turn2_top = get_topline()
+  T.assert_true(turn2_top > before_turn2, "turn 2 question scrolled to top of viewport")
+  T.assert_eq(
+    vim.api.nvim_buf_get_lines(out_buf, turn2_top - 1, turn2_top, false)[1],
+    "## You",
+    "topline is the new ## You header"
+  )
+
+  -- Streaming turn 2 keeps viewport anchored at turn 2 question
+  calls.last_callbacks.on_text_delta(table.concat(many, "\n"))
+  T.assert_eq(get_topline(), turn2_top, "turn 2 streaming does not auto-scroll away from question")
 
   calls.last_callbacks.on_done()
   im.close()

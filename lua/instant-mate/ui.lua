@@ -235,6 +235,7 @@ function UI:_open_windows()
   vim.wo[out_win].signcolumn = "no"
   vim.wo[out_win].foldcolumn = "0"
   vim.wo[out_win].cursorline = false
+  vim.wo[out_win].scrolloff = 0
 
   -- Horizontal split below for input pane
   vim.cmd("belowright split")
@@ -588,26 +589,32 @@ function UI:_with_output_buf(fn)
     return
   end
 
-  local win = self.output_win
-  local was_at_bottom = false
-  if win and vim.api.nvim_win_is_valid(win) then
-    local line_count = vim.api.nvim_buf_line_count(buf)
-    local cur = vim.api.nvim_win_get_cursor(win)[1]
-    was_at_bottom = (cur >= line_count)
-  end
-
   vim.bo[buf].modifiable = true
   local ok, err = pcall(fn, buf)
   vim.bo[buf].modifiable = false
 
-  if was_at_bottom and win and vim.api.nvim_win_is_valid(win) then
-    local new_count = vim.api.nvim_buf_line_count(buf)
-    pcall(vim.api.nvim_win_set_cursor, win, { new_count, 0 })
-  end
-
   if not ok then
     error(err)
   end
+end
+
+---@param line integer 1-based line number
+function UI:scroll_output_to_top(line)
+  local win = self.output_win
+  local buf = self.output_buf
+  if not win or not vim.api.nvim_win_is_valid(win) or not buf or not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
+  local max_line = math.max(1, vim.api.nvim_buf_line_count(buf))
+  local target = math.max(1, math.min(line, max_line))
+  vim.api.nvim_win_call(win, function()
+    pcall(vim.fn.winrestview, {
+      lnum = target,
+      col = 0,
+      topline = target,
+      leftcol = 0,
+    })
+  end)
 end
 
 ---@param buf integer
@@ -625,17 +632,23 @@ local function is_empty_buf(buf)
 end
 
 ---@param new_lines string[]
+---@return integer start_line 1-based line number where new_lines begins
 function UI:_append_block_lines(new_lines)
+  local start_line = 1
   self:_with_output_buf(function(buf)
     if is_empty_buf(buf) then
+      start_line = 1
       vim.api.nvim_buf_set_lines(buf, 0, -1, false, new_lines)
     else
+      local prev_count = vim.api.nvim_buf_line_count(buf)
       local last_line = vim.api.nvim_buf_get_lines(buf, -2, -1, false)[1]
       local prefix = (last_line ~= "") and { "" } or {}
+      start_line = prev_count + #prefix + 1
       local combined = vim.list_extend(prefix, new_lines)
       vim.api.nvim_buf_set_lines(buf, -1, -1, false, combined)
     end
   end)
+  return start_line
 end
 
 ---@param text string
@@ -649,8 +662,9 @@ function UI:append_user_turn(text, context_label)
   for _, l in ipairs(vim.split(text, "\n", { plain = true })) do
     table.insert(lines, l)
   end
-  self:_append_block_lines(lines)
+  local start_line = self:_append_block_lines(lines)
   self._last_block = "user"
+  self:scroll_output_to_top(start_line)
 end
 
 ---@param display_name string
