@@ -392,3 +392,28 @@ T.test("smart auto-scroll follows bottom when at bottom and pauses when scrolled
   im.close()
   adapters.reset_defaults()
 end)
+
+T.test("winbar formatting adapts to narrow widths without left-clipping labels", function()
+  local in_48 = ui_mod.format_input_winbar(48, "<leader>iq")
+  T.assert_true(vim.fn.strdisplaywidth(in_48) <= 48, "input winbar fits within 48 cols")
+  T.assert_match(in_48, "^ Ask ")
+
+  local in_36 = ui_mod.format_input_winbar(36, "<leader>iq")
+  T.assert_true(vim.fn.strdisplaywidth(in_36) <= 36, "input winbar fits within 36 cols")
+  T.assert_match(in_36, "^ Ask ")
+
+  local in_70 = ui_mod.format_input_winbar(70, "<leader>iq")
+  T.assert_true(vim.fn.strdisplaywidth(in_70) <= 70, "input winbar fits within 70 cols")
+  T.assert_match(in_70, "<leader>iq/:q:close")
+
+  local out_50 = ui_mod.format_output_winbar(
+    50,
+    "agy",
+    "very/deeply/nested/directory/path/auth_token_service.lua:10-35",
+    "⠋ Thinking..."
+  )
+  T.assert_match(out_50, "^ instant%-mate %[agy%]")
+  T.assert_match(out_50, "…")
+  T.assert_match(out_50, "10%-35")
+  T.assert_match(out_50, "Thinking%.%.%.")
+end)

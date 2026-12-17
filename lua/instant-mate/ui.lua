@@ -12,6 +12,77 @@ local function escape_winbar(s)
   return (s:gsub("%%", "%%%%"))
 end
 
+---@param s string
+---@param max_width integer
+---@return string
+local function truncate_left(s, max_width)
+  if max_width <= 0 then
+    return ""
+  end
+  if vim.fn.strdisplaywidth(s) <= max_width then
+    return s
+  end
+  if max_width == 1 then
+    return "…"
+  end
+  local chars = vim.fn.strcharlen(s)
+  local kept = ""
+  for i = chars - 1, 0, -1 do
+    local ch = vim.fn.strcharpart(s, i, 1)
+    local candidate = ch .. kept
+    if vim.fn.strdisplaywidth("…" .. candidate) > max_width then
+      break
+    end
+    kept = candidate
+  end
+  return "…" .. kept
+end
+
+---@param win_width integer
+---@param close_key string|false
+---@return string
+function M.format_input_winbar(win_width, close_key)
+  local close_hint = (type(close_key) == "string" and close_key ~= "") and (close_key .. "/:q") or ":q"
+  local candidates = {
+    string.format(" Ask | CR:send  Tab:pane  C-c:stop  %s:close ", close_hint),
+    " Ask | CR:send  Tab:pane  C-c:stop  :q:close ",
+    " Ask | CR:send  Tab:pane  :q:close ",
+    " Ask | CR:send  :q ",
+    " Ask ",
+  }
+  for _, text in ipairs(candidates) do
+    if vim.fn.strdisplaywidth(text) <= win_width then
+      return escape_winbar(text)
+    end
+  end
+  return " Ask%< "
+end
+
+---@param win_width integer
+---@param agent_label string
+---@param context_label string
+---@param status_text string
+---@return string
+function M.format_output_winbar(win_width, agent_label, context_label, status_text)
+  local left = string.format(" instant-mate [%s]", agent_label)
+  local right = (status_text ~= "") and (" " .. status_text .. " ") or " "
+
+  if context_label == "" then
+    return escape_winbar(left) .. "%=" .. escape_winbar(right)
+  end
+
+  local sep = " · "
+  local fixed_width = vim.fn.strdisplaywidth(left) + vim.fn.strdisplaywidth(sep) + vim.fn.strdisplaywidth(right)
+  local budget = win_width - fixed_width
+
+  if budget >= 8 then
+    local ctx = truncate_left(context_label, budget)
+    return escape_winbar(left) .. escape_winbar(sep) .. "%<" .. escape_winbar(ctx) .. "%=" .. escape_winbar(right)
+  end
+
+  return escape_winbar(left) .. "%=" .. escape_winbar(right)
+end
+
 ---@param ui_cfg InstantMateUIConfig
 ---@return integer
 function M.calc_width(ui_cfg)
@@ -343,6 +414,7 @@ function UI:preserve_width()
   elseif self.input_win and vim.api.nvim_win_is_valid(self.input_win) then
     pcall(vim.api.nvim_win_set_width, self.input_win, width)
   end
+  self:update_winbars()
 end
 
 function UI:resize_input()
@@ -374,31 +446,26 @@ end
 
 function UI:update_winbars()
   if self.output_win and vim.api.nvim_win_is_valid(self.output_win) then
-    local parts = { string.format("instant-mate [%s]", self.agent_label) }
-    if self.context_label ~= "" then
-      table.insert(parts, self.context_label)
-    end
+    local status = ""
     if self._spinner_timer then
       local frame = SPINNER_FRAMES[self._spinner_idx] or SPINNER_FRAMES[1]
-      local spin = self.status_text ~= "" and (frame .. " " .. self.status_text) or frame
-      table.insert(parts, spin)
+      status = self.status_text ~= "" and (frame .. " " .. self.status_text) or frame
     elseif self.status_text ~= "" then
-      table.insert(parts, self.status_text)
+      status = self.status_text
     end
-    local bar = " " .. escape_winbar(table.concat(parts, " ── ")) .. " "
+    local out_width = vim.api.nvim_win_get_width(self.output_win)
+    local bar = M.format_output_winbar(out_width, self.agent_label, self.context_label, status)
     pcall(function()
       vim.wo[self.output_win].winbar = bar
     end)
   end
 
   if self.input_win and vim.api.nvim_win_is_valid(self.input_win) then
-    local close_key = (self.cfg.keymaps and self.cfg.keymaps.close) or "<leader>iq"
-    local bar = string.format(
-      " Ask (Enter:send | Tab:pane | C-c:stop | %s/:q:close) ",
-      tostring(close_key)
-    )
+    local in_width = vim.api.nvim_win_get_width(self.input_win)
+    local close_key = self.cfg.keymaps and self.cfg.keymaps.close
+    local bar = M.format_input_winbar(in_width, close_key)
     pcall(function()
-      vim.wo[self.input_win].winbar = escape_winbar(bar)
+      vim.wo[self.input_win].winbar = bar
     end)
   end
 end
