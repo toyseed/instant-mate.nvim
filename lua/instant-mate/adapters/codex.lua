@@ -26,24 +26,98 @@ local function resolve_sandbox(opts)
   return agent_cfg.sandbox or "read-only"
 end
 
-M.default_efforts = { "default", "minimal", "low", "medium", "high", "xhigh" }
+M.default_efforts = { "default", "minimal", "low", "medium", "high", "xhigh", "max", "ultra" }
 
-M.default_models = {
-  { id = "gpt-5.4", label = "GPT-5.4" },
-  { id = "gpt-5.3-codex", label = "GPT-5.3 Codex" },
-  { id = "gpt-5.2-codex", label = "GPT-5.2 Codex" },
-  { id = "o3", label = "o3" },
-  { id = "o4-mini", label = "o4-mini" },
-}
+---@type table<string, InstantMateModelItem[]>
+local models_cache = {}
 
----@param agent_cfg? InstantMateAgentConfig
----@param callback fun(items: InstantMateModelItem[], err?: string)
----@param _opts? table
-function M.list_models(agent_cfg, callback, _opts)
-  local source = (agent_cfg and type(agent_cfg.models) == "table" and #agent_cfg.models > 0) and agent_cfg.models
-    or M.default_models
+function M.clear_models_cache()
+  models_cache = {}
+end
+
+---@param levels? table[]
+---@return string[]
+local function extract_efforts(levels)
+  local out = { "default" }
+  local seen = { default = true }
+  if type(levels) == "table" then
+    for _, lvl in ipairs(levels) do
+      local eff = type(lvl) == "table" and (lvl.reasoningEffort or lvl.effort) or (type(lvl) == "string" and lvl or nil)
+      if type(eff) == "string" and eff ~= "" and not seen[eff] then
+        seen[eff] = true
+        table.insert(out, eff)
+      end
+    end
+  end
+  if #out == 1 then
+    return vim.deepcopy(M.default_efforts)
+  end
+  return out
+end
+
+---Parse Codex model catalog JSON (shared by `codex debug models` and `$CODEX_HOME/models_cache.json`).
+---@param raw string
+---@return InstantMateModelItem[]
+function M.parse_models_catalog(raw)
+  local decoded = base.decode_json(raw)
+  if type(decoded) ~= "table" then
+    return {}
+  end
+  local list = type(decoded.models) == "table" and decoded.models or (vim.islist(decoded) and decoded or nil)
+  if type(list) ~= "table" then
+    return {}
+  end
+
+  local visible = {}
+  for _, m in ipairs(list) do
+    if type(m) == "table" and type(m.slug) == "string" and m.slug ~= "" then
+      if m.visibility == nil or m.visibility == "list" then
+        table.insert(visible, m)
+      end
+    end
+  end
+
+  table.sort(visible, function(a, b)
+    return (tonumber(a.priority) or 999) < (tonumber(b.priority) or 999)
+  end)
+
   local items = {}
-  for _, entry in ipairs(source) do
+  local seen = {}
+  for _, m in ipairs(visible) do
+    if not seen[m.slug] then
+      seen[m.slug] = true
+      table.insert(items, {
+        id = m.slug,
+        label = (type(m.display_name) == "string" and m.display_name ~= "" and m.display_name) or m.slug,
+        efforts = extract_efforts(m.supported_reasoning_levels),
+        variants = {},
+      })
+    end
+  end
+  return items
+end
+
+M.parse_models_cache = M.parse_models_catalog
+
+---@return InstantMateModelItem[]
+local function read_local_models_cache()
+  local codex_home = vim.env.CODEX_HOME
+  if not codex_home or codex_home == "" then
+    codex_home = vim.fn.expand("~/.codex")
+  end
+  local path = codex_home .. "/models_cache.json"
+  local ok_read, lines = pcall(vim.fn.readfile, path)
+  if not ok_read or type(lines) ~= "table" or #lines == 0 then
+    return {}
+  end
+  return M.parse_models_catalog(table.concat(lines, "\n"))
+end
+
+---@param configured (string|table)[]
+---@return InstantMateModelItem[]
+local function normalize_configured_models(configured)
+  local items = {}
+  for _, entry in ipairs(configured) do
     if type(entry) == "string" and entry ~= "" then
       table.insert(items, {
         id = entry,
@@ -60,7 +134,61 @@ function M.list_models(agent_cfg, callback, _opts)
       })
     end
   end
-  callback(items, nil)
+  return items
+end
+
+---Asynchronously fetch live models via `codex debug models` (cached per Neovim session),
+---falling back to `$CODEX_HOME/models_cache.json` on failure.
+---@param agent_cfg? InstantMateAgentConfig
+---@param callback fun(items: InstantMateModelItem[], err?: string)
+---@param opts? { force_refresh?: boolean, cwd?: string }
+function M.list_models(agent_cfg, callback, opts)
+  opts = opts or {}
+
+  -- Explicit user override in setup({ agents = { codex = { models = ... } } }) wins
+  if agent_cfg and type(agent_cfg.models) == "table" and #agent_cfg.models > 0 then
+    callback(normalize_configured_models(agent_cfg.models), nil)
+    return
+  end
+
+  local cmd = (agent_cfg and agent_cfg.cmd) or M.binary
+  if not opts.force_refresh and models_cache[cmd] and #models_cache[cmd] > 0 then
+    callback(vim.deepcopy(models_cache[cmd]), nil)
+    return
+  end
+
+  if not base.is_executable(cmd) then
+    local cached = read_local_models_cache()
+    callback(cached, #cached == 0 and string.format("'%s' is not executable", cmd) or nil)
+    return
+  end
+
+  local ok_sys, sys_err = pcall(vim.system, { cmd, "debug", "models" }, {
+    text = true,
+    cwd = opts.cwd or vim.fn.getcwd(),
+  }, vim.schedule_wrap(function(res)
+    local parsed = M.parse_models_catalog((res and res.stdout) or "")
+    if #parsed > 0 then
+      models_cache[cmd] = parsed
+      callback(vim.deepcopy(parsed), nil)
+      return
+    end
+    local fallback = read_local_models_cache()
+    if #fallback > 0 then
+      callback(fallback, nil)
+    else
+      local msg = vim.trim((res and res.stderr) or "")
+      if msg == "" then
+        msg = string.format("codex debug models returned no models (exit %d)", (res and res.code) or -1)
+      end
+      callback({}, msg)
+    end
+  end))
+
+  if not ok_sys then
+    local fallback = read_local_models_cache()
+    callback(fallback, #fallback == 0 and tostring(sys_err) or nil)
+  end
 end
 
 ---@param opts InstantMateSessionOpts

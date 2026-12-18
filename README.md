@@ -53,7 +53,7 @@ Most Neovim AI plugins aim to be full agentic IDEs — managing persistent chat 
   - **Antigravity (`agy`)** — persistent NDJSON `stream-json` process with live tool indicators and session continuity.
   - **Codex (`codex`)** — `codex exec --json` + `codex exec resume --json` multi-turn support.
   - **Extensible adapter registry** — register custom CLI adapters via `require("instant-mate.adapters").register(...)` (Claude Code adapter planned for Phase 2).
-- **Unified Agent / Model / Effort popup (`gm` / `:InstantMateModel`)** — switch agents (`H/L`), pick per-agent models (`j/k`), and adjust reasoning effort (`h/l`) in one centered floating popup. Fetches live eligible models from `agy models`, switches models mid-session without losing history, switches agents while keeping previous output visible, and persists both your selected agent and per-agent model/effort across Neovim restarts via `stdpath("state")`.
+- **Unified Agent / Model / Effort popup (`gm` / `:InstantMateModel`)** — switch agents (`H/L`), pick per-agent models (`j/k`), and adjust reasoning effort (`h/l`) in one centered floating popup. Fetches live eligible models dynamically (`agy models` / `codex debug models`), switches models mid-session without losing history, switches agents while keeping previous output visible, and persists both your selected agent and per-agent model/effort across Neovim restarts via `stdpath("state")`.
 - **One-key code block yank** — press `gy` inside any Markdown code fence in the output pane to copy it to the system clipboard (`+`).
 
 ---

@@ -53,7 +53,7 @@ Neovim용 경량 **일회성(Ephemeral) · 읽기 전용 AI Q&A 사이드 패널
   - **Antigravity (`agy`)** — 상주 NDJSON `stream-json` 프로세스, 실시간 도구 실행 표시, 멀티턴 세션 유지.
   - **Codex (`codex`)** — `codex exec --json` + `codex exec resume --json` 멀티턴 지원.
   - **확장 가능한 어댑터 레지스트리** — `require("instant-mate.adapters").register(...)`로 커스텀 CLI 어댑터 등록 가능 (`claude` 어댑터는 Phase 2 예정).
-- **통합 Agent / Model / Effort 팝업 (`gm` / `:InstantMateModel`)** — 중앙 플로팅 팝업 하나에서 에이전트(`H/L`), 에이전트별 모델(`j/k`), 추론 강도(`h/l`)를 한 번에 선택할 수 있습니다(`agy models` 동적 조회, 같은 에이전트 내 대화 유지 전환, 다른 에이전트 전환 시 출력창 기록 보존, 선택한 에이전트와 에이전트별 모델/effort 모두 `stdpath("state")` 영속 저장으로 Neovim 재시작 후에도 유지).
+- **통합 Agent / Model / Effort 팝업 (`gm` / `:InstantMateModel`)** — 중앙 플로팅 팝업 하나에서 에이전트(`H/L`), 에이전트별 모델(`j/k`), 추론 강도(`h/l`)를 한 번에 선택할 수 있습니다(`agy models` 및 `codex debug models` 실시간 동적 조회, 같은 에이전트 내 대화 유지 전환, 다른 에이전트 전환 시 출력창 기록 보존, 선택한 에이전트와 에이전트별 모델/effort 모두 `stdpath("state")` 영속 저장으로 Neovim 재시작 후에도 유지).
 - **원키 코드 블록 복사** — 응답창의 마크다운 코드 펜스 안에서 `gy`를 누르면 시스템 클립보드(`+`)에 복사됩니다.
 
 ---

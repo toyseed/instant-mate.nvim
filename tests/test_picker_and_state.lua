@@ -84,6 +84,48 @@ T.test("antigravity.parse_models_output strips spinner and groups effort variant
   T.assert_eq(items[3].efforts, { "low", "high" })
 end)
 
+T.test("codex.parse_models_catalog filters visibility, sorts by priority, and extracts efforts", function()
+  local raw = vim.json.encode({
+    models = {
+      { slug = "codex-auto-review", display_name = "Codex Auto Review", visibility = "hide", priority = 1 },
+      {
+        slug = "gpt-5.5",
+        display_name = "GPT-5.5",
+        visibility = "list",
+        priority = 14,
+        supported_reasoning_levels = {
+          { effort = "low" },
+          { effort = "medium" },
+          { effort = "high" },
+        },
+      },
+      {
+        slug = "gpt-6.3-astra",
+        display_name = "GPT-6.3-Astra",
+        visibility = "list",
+        priority = 1,
+        supported_reasoning_levels = {
+          { effort = "low" },
+          { effort = "medium" },
+          { effort = "high" },
+          { effort = "xhigh" },
+          { effort = "max" },
+          { effort = "ultra" },
+          { effort = "persistent" },
+        },
+      },
+    },
+  })
+
+  local items = codex.parse_models_catalog(raw)
+  T.assert_eq(#items, 2)
+  T.assert_eq(items[1].id, "gpt-6.3-astra")
+  T.assert_eq(items[1].label, "GPT-6.3-Astra")
+  T.assert_eq(items[1].efforts, { "default", "low", "medium", "high", "xhigh", "max", "ultra", "persistent" })
+  T.assert_eq(items[2].id, "gpt-5.5")
+  T.assert_eq(items[2].efforts, { "default", "low", "medium", "high" })
+end)
+
 T.test("antigravity and codex build_command handle model and effort flags cleanly", function()
   -- agy: effort-only (Default CLI + low)
   local _, agy_eff_only = antigravity.build_command({
