@@ -18,6 +18,8 @@ local M = {}
 ---@class InstantMateAgentConfig
 ---@field cmd string
 ---@field model? string
+---@field effort? string
+---@field models? (string|table)[]
 ---@field extra_args? string[]
 ---@field allowed_tools? string[]
 ---@field sandbox? string
@@ -25,12 +27,15 @@ local M = {}
 ---@class InstantMateKeymapsConfig
 ---@field toggle string|false
 ---@field select_agent string|false
+---@field select_model string|false
 ---@field close string|false
 
 ---@class InstantMateConfig
 ---@field default_agent string
 ---@field agent_priority string[]
 ---@field permission_mode "readonly"|"edit"
+---@field persist_selection boolean
+---@field state_file? string
 ---@field ui InstantMateUIConfig
 ---@field context InstantMateContextConfig
 ---@field agents table<string, InstantMateAgentConfig>
@@ -41,6 +46,8 @@ M.defaults = {
   default_agent = "auto",
   agent_priority = { "antigravity", "claude", "codex" },
   permission_mode = "readonly",
+  persist_selection = true,
+  state_file = nil,
 
   ui = {
     layout = "right_split",
@@ -60,14 +67,15 @@ M.defaults = {
   },
 
   agents = {
-    antigravity = { cmd = "agy", model = nil, extra_args = {} },
-    claude = { cmd = "claude", model = nil, allowed_tools = { "Read", "Grep", "Glob" }, extra_args = {} },
-    codex = { cmd = "codex", model = nil, sandbox = "read-only", extra_args = {} },
+    antigravity = { cmd = "agy", model = nil, effort = nil, models = nil, extra_args = {} },
+    claude = { cmd = "claude", model = nil, effort = nil, models = nil, allowed_tools = { "Read", "Grep", "Glob" }, extra_args = {} },
+    codex = { cmd = "codex", model = nil, effort = nil, models = nil, sandbox = "read-only", extra_args = {} },
   },
 
   keymaps = {
     toggle = "<leader>im",
     select_agent = "<leader>iM",
+    select_model = false,
     close = "<leader>iq",
   },
 }
@@ -118,6 +126,13 @@ function M.validate(cfg)
 
   if type(cfg.agents) ~= "table" then
     return false, "agents must be a table"
+  end
+
+  if type(cfg.persist_selection) ~= "boolean" then
+    return false, "persist_selection must be a boolean"
+  end
+  if cfg.state_file ~= nil and (type(cfg.state_file) ~= "string" or cfg.state_file == "") then
+    return false, "state_file must be a non-empty string or nil"
   end
 
   return true, nil

@@ -342,7 +342,7 @@ T.test("InstantMateSelect selects agent via vim.ui.select and opens session", fu
   reset_editor()
   local mock, _ = make_mock_adapter()
   adapters.register(mock)
-  im.setup({ default_agent = "auto", agent_priority = { "mock" } })
+  im.setup({ default_agent = "auto", agent_priority = { "mock" }, persist_selection = false })
 
   local orig_select = vim.ui.select
   vim.ui.select = function(items, _opts, on_choice)

@@ -5,6 +5,29 @@ local M = {}
 
 local next_session_id = 0
 
+---@param base_label string
+---@param model? string
+---@param effort? string
+---@return string
+function M.format_agent_label(base_label, model, effort)
+  local m = (type(model) == "string" and model ~= "") and model or nil
+  local e = (type(effort) == "string" and effort ~= "" and effort ~= "default") and effort or nil
+  if not m and not e then
+    return base_label
+  end
+  if m and e then
+    local suffix = "-" .. e:lower()
+    if m:lower():sub(-#suffix) == suffix then
+      m = m:sub(1, #m - #suffix)
+    end
+    return string.format("%s:%s/%s", base_label, m, e)
+  end
+  if m then
+    return string.format("%s:%s", base_label, m)
+  end
+  return string.format("%s:%s", base_label, e)
+end
+
 ---@alias InstantMateSessionState "idle"|"streaming"|"tool_running"|"closed"
 
 ---@class InstantMateSession
@@ -13,12 +36,14 @@ local next_session_id = 0
 ---@field cfg InstantMateConfig
 ---@field origin_win integer
 ---@field adapter InstantMateAdapter
+---@field agent_config InstantMateAgentConfig
 ---@field adapter_session InstantMateAdapterSession
 ---@field ui InstantMateUI
 ---@field context InstantMateContext
 ---@field pending_context? InstantMateContext
 ---@field first_turn_sent boolean
 ---@field turn_count integer
+---@field _base_agent_label string
 ---@field _session_cwd string
 ---@field _last_sent_signature? string
 ---@field _force_send_pending boolean
@@ -28,14 +53,14 @@ local next_session_id = 0
 local Session = {}
 Session.__index = Session
 
----@param opts { cfg: InstantMateConfig, origin_win: integer, adapter: InstantMateAdapter, context: InstantMateContext, on_closed?: fun() }
+---@param opts { cfg: InstantMateConfig, origin_win: integer, adapter: InstantMateAdapter, context: InstantMateContext, on_closed?: fun(), on_select_model?: fun() }
 ---@return InstantMateSession
 function M.create(opts)
   next_session_id = next_session_id + 1
   local cfg = opts.cfg
   local adapter = opts.adapter
   local initial_ctx = opts.context
-  local agent_cfg = (cfg.agents and cfg.agents[adapter.name]) or {}
+  local agent_cfg = vim.deepcopy((cfg.agents and cfg.agents[adapter.name]) or {})
 
   local adapter_session = adapter.create_session({
     cwd = initial_ctx.cwd,
@@ -43,18 +68,22 @@ function M.create(opts)
     agent_config = agent_cfg,
   })
 
+  local base_agent_label = agent_cfg.cmd or adapter.binary or adapter.name
+
   local self = setmetatable({
     id = next_session_id,
     state = "idle",
     cfg = cfg,
     origin_win = opts.origin_win,
     adapter = adapter,
+    agent_config = agent_cfg,
     adapter_session = adapter_session,
     ui = nil,
     context = initial_ctx,
     pending_context = initial_ctx,
     first_turn_sent = false,
     turn_count = 0,
+    _base_agent_label = base_agent_label,
     _session_cwd = initial_ctx.cwd,
     _last_sent_signature = nil,
     _force_send_pending = true,
@@ -63,7 +92,7 @@ function M.create(opts)
     _on_closed = opts.on_closed,
   }, Session)
 
-  local agent_label = agent_cfg.cmd or adapter.binary or adapter.name
+  local agent_label = M.format_agent_label(base_agent_label, agent_cfg.model, agent_cfg.effort)
   local context_label = context_mod.format_label(initial_ctx)
 
   self.ui = ui_mod.create({
@@ -80,6 +109,11 @@ function M.create(opts)
       end,
       on_close = function(closed_win)
         self:close(closed_win)
+      end,
+      on_select_model = function()
+        if opts.on_select_model then
+          opts.on_select_model()
+        end
       end,
       is_streaming = function()
         return self:is_streaming()
@@ -207,6 +241,124 @@ function Session:set_origin_win(origin_win)
       self.ui.origin_win = origin_win
     end
   end
+end
+
+---@param model? string
+---@param effort? string
+---@return boolean
+function Session:set_model_effort(model, effort)
+  if self.state == "closed" then
+    return false
+  end
+  if self:is_streaming() then
+    vim.notify("instant-mate: cannot switch model/effort while streaming (press <C-c> first)", vim.log.levels.WARN)
+    return false
+  end
+
+  local clean_model = (type(model) == "string" and model ~= "") and model or nil
+  local clean_effort = (type(effort) == "string" and effort ~= "" and effort ~= "default") and effort or nil
+
+  self.agent_config.model = clean_model
+  self.agent_config.effort = clean_effort
+
+  if self.adapter_session and type(self.adapter_session.update_config) == "function" then
+    self.adapter_session:update_config(self.agent_config)
+  end
+
+  local new_label = M.format_agent_label(self._base_agent_label, clean_model, clean_effort)
+  if self.ui and self.ui:is_open() then
+    self.ui:set_agent_label(new_label)
+    local desc
+    if clean_model and clean_effort then
+      desc = string.format("%s (effort: %s)", clean_model, clean_effort)
+    elseif clean_model then
+      desc = clean_model
+    elseif clean_effort then
+      desc = string.format("Default (CLI) (effort: %s)", clean_effort)
+    else
+      desc = "Default (CLI)"
+    end
+    if self.first_turn_sent then
+      self.ui:append_notice("Switched model: " .. desc)
+    end
+    self.ui:focus_input(true)
+  end
+
+  return true
+end
+
+---@param new_adapter InstantMateAdapter
+---@param new_agent_cfg? InstantMateAgentConfig
+---@param new_ctx? InstantMateContext
+---@return boolean
+function Session:switch_agent(new_adapter, new_agent_cfg, new_ctx)
+  if self.state == "closed" then
+    return false
+  end
+  if self:is_streaming() then
+    vim.notify("instant-mate: cannot switch agent while streaming (press <C-c> first)", vim.log.levels.WARN)
+    return false
+  end
+
+  local had_previous_turns = self.turn_count > 0
+
+  if self.adapter_session then
+    pcall(function()
+      self.adapter_session:close()
+    end)
+  end
+
+  local agent_cfg = vim.deepcopy(new_agent_cfg or {})
+  local clean_model = (type(agent_cfg.model) == "string" and agent_cfg.model ~= "") and agent_cfg.model or nil
+  local clean_effort = (type(agent_cfg.effort) == "string" and agent_cfg.effort ~= "" and agent_cfg.effort ~= "default")
+      and agent_cfg.effort
+    or nil
+  agent_cfg.model = clean_model
+  agent_cfg.effort = clean_effort
+
+  local target_ctx = new_ctx
+  if not target_ctx then
+    if self.pending_context and self.pending_context.selection then
+      target_ctx = self.pending_context
+    elseif self:_is_trackable_editor_win(self.origin_win) then
+      target_ctx = context_mod.capture({ winid = self.origin_win })
+    else
+      target_ctx = self.context
+    end
+  end
+
+  self.adapter = new_adapter
+  self.agent_config = agent_cfg
+  self._base_agent_label = agent_cfg.cmd or new_adapter.binary or new_adapter.name
+  self.context = target_ctx
+  self.pending_context = target_ctx
+  self._session_cwd = target_ctx.cwd
+  self._last_sent_signature = nil
+  self._force_send_pending = true
+  self._editor_dirty = false
+  self.first_turn_sent = false
+  -- Bump turn_count to invalidate any late callbacks from the closed adapter session.
+  self.turn_count = self.turn_count + 1
+
+  self.adapter_session = new_adapter.create_session({
+    cwd = target_ctx.cwd,
+    permission_mode = self.cfg.permission_mode,
+    agent_config = agent_cfg,
+  })
+
+  local new_label = M.format_agent_label(self._base_agent_label, clean_model, clean_effort)
+  if self.ui and self.ui:is_open() then
+    self.ui:set_agent_label(new_label)
+    self.ui:set_context_label(context_mod.format_label(target_ctx))
+    if had_previous_turns then
+      local display = new_adapter.display_name or new_adapter.name
+      local detail = M.format_agent_label(display, clean_model, clean_effort)
+      self.ui:append_notice("Switched agent to " .. detail .. " (new session)")
+    end
+    self.ui:focus_input(true)
+  end
+
+  return true
 end
 
 ---@param ctx InstantMateContext

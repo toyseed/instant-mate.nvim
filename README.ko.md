@@ -53,6 +53,7 @@ Neovim용 경량 **일회성(Ephemeral) · 읽기 전용 AI Q&A 사이드 패널
   - **Antigravity (`agy`)** — 상주 NDJSON `stream-json` 프로세스, 실시간 도구 실행 표시, 멀티턴 세션 유지.
   - **Codex (`codex`)** — `codex exec --json` + `codex exec resume --json` 멀티턴 지원.
   - **확장 가능한 어댑터 레지스트리** — `require("instant-mate.adapters").register(...)`로 커스텀 CLI 어댑터 등록 가능 (`claude` 어댑터는 Phase 2 예정).
+- **통합 Agent / Model / Effort 팝업 (`gm` / `:InstantMateModel`)** — 중앙 플로팅 팝업 하나에서 에이전트(`H/L`), 에이전트별 모델(`j/k`), 추론 강도(`h/l`)를 한 번에 선택할 수 있습니다(`agy models` 동적 조회, 같은 에이전트 내 대화 유지 전환, 다른 에이전트 전환 시 출력창 기록 보존, 선택한 에이전트와 에이전트별 모델/effort 모두 `stdpath("state")` 영속 저장으로 Neovim 재시작 후에도 유지).
 - **원키 코드 블록 복사** — 응답창의 마크다운 코드 펜스 안에서 `gy`를 누르면 시스템 클립보드(`+`)에 복사됩니다.
 
 ---
@@ -79,7 +80,7 @@ Neovim용 경량 **일회성(Ephemeral) · 읽기 전용 AI Q&A 사이드 패널
 ```lua
 {
   "toyseed/instant-mate.nvim", -- 로컬 개발 시 `dir = "/path/to/instant-mate.nvim"` 사용
-  cmd = { "InstantMate", "InstantMateSelect", "InstantMateClose" },
+  cmd = { "InstantMate", "InstantMateSelect", "InstantMateModel", "InstantMateClose" },
   keys = {
     { "<leader>im", mode = { "n", "x" }, desc = "InstantMate: 열기 / 포커스 / 컨텍스트 첨부" },
     { "<leader>iM", mode = { "n", "x" }, desc = "InstantMate: 에이전트 선택" },
@@ -106,8 +107,9 @@ nvim -c "set rtp+=/path/to/instant-mate.nvim" \
 
 | 커맨드 | 설명 |
 | :--- | :--- |
-| `:InstantMate [agent]` | 패널 열기 (이미 열려 있으면 스마트 포커스 전환 / Visual 선택 시 컨텍스트 첨부). `[agent]`: `auto`, `antigravity`, `codex` |
-| `:InstantMateSelect` | 설치된 에이전트 중 `vim.ui.select`로 선택해 새 세션 시작 |
+| `:InstantMate [agent]` | 패널 열기 (이미 열려 있으면 스마트 포커스 전환 / Visual 선택 시 컨텍스트 첨부). `[agent]` (`antigravity`, `codex`, `auto`) 지정 시 해당 에이전트로 전환하고 기본 에이전트로 영속 저장 |
+| `:InstantMateSelect` | 설치된 에이전트 중 `vim.ui.select`로 선택해 세션 시작/전환 (선택한 에이전트 영속 저장) |
+| `:InstantMateModel [agent]` | 통합 Agent / Model / Effort 선택 팝업 열기 (`H/L` 에이전트, `j/k` 모델, `h/l` effort, `<CR>` 적용, `r` 새로고침). 선택한 에이전트 및 에이전트별 모델/effort가 Neovim 재시작 후에도 유지 |
 | `:InstantMateClose` | 패널 닫기 및 세션 영구 종료 |
 | `:checkhealth instant-mate` | Neovim 버전 및 에이전트 CLI 가용성 점검 |
 
@@ -132,6 +134,7 @@ nvim -c "set rtp+=/path/to/instant-mate.nvim" \
 | 응답창 / 입력창 (Normal) | `<C-w>h` / `<C-w>p` | 에디터 윈도우로 이동 (세션 유지) |
 | 응답창 (Normal) | `i` / `a` | 입력창으로 이동 후 Insert 모드 진입 |
 | 응답창 (Normal) | `gy` | 커서가 위치한 마크다운 코드 블록 클립보드(`+`) 복사 |
+| 응답창 / 입력창 (Normal) | `gm` | 통합 Agent / Model / Effort 선택 팝업 열기 |
 | 응답창 / 입력창 (All) | `<Esc>` | **매핑 없음** (100% 순정 Vim 동작 유지) |
 
 ---
@@ -148,6 +151,9 @@ require("instant-mate").setup({
 
   -- "readonly" (기본 권장) | "edit"
   permission_mode = "readonly",
+  -- 팝업에서 선택한 모델/effort를 stdpath("state")/instant-mate/state.json에 영속 저장
+  persist_selection = true,
+  state_file = nil,
 
   ui = {
     layout = "right_split",
@@ -170,21 +176,23 @@ require("instant-mate").setup({
     antigravity = {
       cmd = "agy",
       model = nil,
-      -- 가벼운 Q&A 속도를 높이려면 effort 옵션을 전달할 수 있습니다:
-      -- extra_args = { "--effort", "low" },
+      effort = nil, -- "none" | "low" | "medium" | "high" | "xhigh" | "max"
+      models = nil, -- 오프라인 폴백용 모델 목록 (선택)
       extra_args = {},
     },
     codex = {
       cmd = "codex",
       model = nil,
+      effort = nil, -- "minimal" | "low" | "medium" | "high" | "xhigh"
+      models = nil, -- 팝업에 표시할 커스텀 모델 프리셋 (선택)
       sandbox = "read-only",
-      -- effort 조절 예시:
-      -- extra_args = { "-c", 'model_reasoning_effort="low"' },
       extra_args = {},
     },
     claude = {
       cmd = "claude",
       model = nil,
+      effort = nil,
+      models = nil,
       allowed_tools = { "Read", "Grep", "Glob" },
       extra_args = {},
     },
@@ -194,6 +202,7 @@ require("instant-mate").setup({
   keymaps = {
     toggle = "<leader>im",
     select_agent = "<leader>iM",
+    select_model = false, -- 글로벌 단축키 기본 미등록 (패널 내 `gm` 및 `:InstantMateModel` 사용)
     close = "<leader>iq",
   },
 })

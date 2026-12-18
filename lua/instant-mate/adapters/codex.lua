@@ -26,6 +26,43 @@ local function resolve_sandbox(opts)
   return agent_cfg.sandbox or "read-only"
 end
 
+M.default_efforts = { "default", "minimal", "low", "medium", "high", "xhigh" }
+
+M.default_models = {
+  { id = "gpt-5.4", label = "GPT-5.4" },
+  { id = "gpt-5.3-codex", label = "GPT-5.3 Codex" },
+  { id = "gpt-5.2-codex", label = "GPT-5.2 Codex" },
+  { id = "o3", label = "o3" },
+  { id = "o4-mini", label = "o4-mini" },
+}
+
+---@param agent_cfg? InstantMateAgentConfig
+---@param callback fun(items: InstantMateModelItem[], err?: string)
+---@param _opts? table
+function M.list_models(agent_cfg, callback, _opts)
+  local source = (agent_cfg and type(agent_cfg.models) == "table" and #agent_cfg.models > 0) and agent_cfg.models
+    or M.default_models
+  local items = {}
+  for _, entry in ipairs(source) do
+    if type(entry) == "string" and entry ~= "" then
+      table.insert(items, {
+        id = entry,
+        label = entry,
+        efforts = vim.deepcopy(M.default_efforts),
+        variants = {},
+      })
+    elseif type(entry) == "table" and type(entry.id) == "string" and entry.id ~= "" then
+      table.insert(items, {
+        id = entry.id,
+        label = entry.label or entry.id,
+        efforts = entry.efforts or vim.deepcopy(M.default_efforts),
+        variants = entry.variants or {},
+      })
+    end
+  end
+  callback(items, nil)
+end
+
 ---@param opts InstantMateSessionOpts
 ---@param thread_id? string
 ---@return string, string[]
@@ -48,6 +85,10 @@ function M.build_command(opts, thread_id)
       table.insert(args, "-m")
       table.insert(args, agent_cfg.model)
     end
+    if agent_cfg.effort and agent_cfg.effort ~= "" and agent_cfg.effort ~= "default" then
+      table.insert(args, "-c")
+      table.insert(args, string.format('model_reasoning_effort="%s"', agent_cfg.effort))
+    end
     if type(agent_cfg.extra_args) == "table" then
       for _, arg in ipairs(agent_cfg.extra_args) do
         table.insert(args, tostring(arg))
@@ -68,6 +109,10 @@ function M.build_command(opts, thread_id)
     if agent_cfg.model and agent_cfg.model ~= "" then
       table.insert(args, "-m")
       table.insert(args, agent_cfg.model)
+    end
+    if agent_cfg.effort and agent_cfg.effort ~= "" and agent_cfg.effort ~= "default" then
+      table.insert(args, "-c")
+      table.insert(args, string.format('model_reasoning_effort="%s"', agent_cfg.effort))
     end
     if type(agent_cfg.extra_args) == "table" then
       for _, arg in ipairs(agent_cfg.extra_args) do
@@ -394,6 +439,13 @@ function M.create_session(opts)
       proc:terminate(500)
       proc = nil
     end
+  end
+
+  function session:update_config(new_agent_cfg)
+    if state.closed then
+      return
+    end
+    opts.agent_config = vim.deepcopy(new_agent_cfg or {})
   end
 
   function session:get_session_id()

@@ -70,6 +70,7 @@ local test_files = {
   "tests/test_context.lua",
   "tests/test_adapters.lua",
   "tests/test_ui_and_session.lua",
+  "tests/test_picker_and_state.lua",
   "tests/test_health.lua",
 }
 

@@ -193,8 +193,9 @@ stateDiagram-v2
 #### User Commands
 | 명령어 | 설명 |
 | :--- | :--- |
-| `:InstantMate [agent]` | 패널 열기 (이미 열려 있으면 에디터↔패널 스마트 포커스 전환; Visual 호출 시 컨텍스트 첨부) |
-| `:InstantMateSelect` | 설치된 에이전트 목록에서 선택해 세션 시작 |
+| `:InstantMate [agent]` | 패널 열기 (이미 열려 있으면 에디터↔패널 스마트 포커스 전환; Visual 호출 시 컨텍스트 첨부). `[agent]` 지정 시 해당 에이전트로 전환하고 기본 에이전트로 영속 저장 |
+| `:InstantMateSelect` | 설치된 에이전트 목록에서 선택해 세션 시작/전환 (선택한 에이전트 영속 저장) |
+| `:InstantMateModel [agent]` | 통합 중앙 플로팅 팝업으로 에이전트(`H/L`), 에이전트별 모델(`j/k`), 추론 강도(`h/l`) 선택 (Neovim 재시작 후에도 유지) |
 | `:InstantMateClose` | 현재 패널 닫기 및 세션 종료 |
 | `:checkhealth instant-mate` | Neovim 버전 및 `agy`, `claude`, `codex` CLI 가용성 점검 |
 
@@ -217,6 +218,7 @@ stateDiagram-v2
 | 입력창 / 응답창 (Normal) | `<C-w>h` / `<C-w>p` | 원본 에디터 윈도우로 포커스 이동 (네이티브 split 기본 동작, 세션 유지) |
 | 응답창 (Normal) | `i` / `a` | 입력창으로 이동 후 Insert 모드 진입 |
 | 응답창 (Normal) | `gy` | 현재 마크다운 코드 블록 클립보드 복사 |
+| 입력창 / 응답창 (Normal) | `gm` | 통합 Agent / Model / Effort 선택 팝업 열기 (`H/L` 에이전트, `j/k` 모델, `h/l` effort, `<CR>` 적용, `r` 새로고침) |
 | 입력창 / 응답창 (All) | `<Esc>` | 매핑 없음 (100% 순정 Vim 동작 유지) |
 
 ---
@@ -231,6 +233,9 @@ require("instant-mate").setup({
 
   -- "readonly" (기본 권장) | "edit"
   permission_mode = "readonly",
+  -- 팝업에서 선택한 모델/effort를 stdpath("state")/instant-mate/state.json에 영속 저장
+  persist_selection = true,
+  state_file = nil,
 
   ui = {
     layout = "right_split",  -- v1은 우측 1/3 수직 분할 전용
@@ -250,14 +255,15 @@ require("instant-mate").setup({
   },
 
   agents = {
-    antigravity = { cmd = "agy", model = nil, extra_args = {} },
-    claude = { cmd = "claude", model = nil, allowed_tools = { "Read", "Grep", "Glob" }, extra_args = {} },
-    codex = { cmd = "codex", model = nil, sandbox = "read-only", extra_args = {} },
+    antigravity = { cmd = "agy", model = nil, effort = nil, models = nil, extra_args = {} },
+    claude = { cmd = "claude", model = nil, effort = nil, models = nil, allowed_tools = { "Read", "Grep", "Glob" }, extra_args = {} },
+    codex = { cmd = "codex", model = nil, effort = nil, models = nil, sandbox = "read-only", extra_args = {} },
   },
 
   keymaps = {
     toggle = "<leader>im",       -- Normal & Visual 모드 공통 (열기 / 스마트 포커스 / Visual 첨부)
     select_agent = "<leader>iM",
+    select_model = false,        -- 글로벌 단축키 기본 미등록 (패널 내 `gm` 및 `:InstantMateModel` 사용)
     close = "<leader>iq",        -- 글로벌 닫기 및 세션 종료
   },
 })

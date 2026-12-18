@@ -300,6 +300,17 @@ function UI:_setup_keymaps()
     self:yank_code_block()
   end, { buffer = out_buf, silent = true, desc = "InstantMate: Yank code block under cursor" })
 
+  -- Both panes (Normal): gm opens Model & Effort selector popup
+  local function bind_select_model(buf)
+    vim.keymap.set("n", "gm", function()
+      if cb.on_select_model then
+        cb.on_select_model()
+      end
+    end, { buffer = buf, silent = true, desc = "InstantMate: Select model and effort" })
+  end
+  bind_select_model(out_buf)
+  bind_select_model(in_buf)
+
   -- Input pane: Insert <CR> sends prompt; <S-CR> / <C-j> insert newline
   vim.keymap.set("i", "<CR>", function()
     self:submit_input()
@@ -431,6 +442,12 @@ function UI:resize_input()
   if vim.api.nvim_win_get_height(self.input_win) ~= desired then
     pcall(vim.api.nvim_win_set_height, self.input_win, desired)
   end
+end
+
+---@param label string
+function UI:set_agent_label(label)
+  self.agent_label = label or "agent"
+  self:update_winbars()
 end
 
 ---@param label string

@@ -53,6 +53,7 @@ Most Neovim AI plugins aim to be full agentic IDEs — managing persistent chat 
   - **Antigravity (`agy`)** — persistent NDJSON `stream-json` process with live tool indicators and session continuity.
   - **Codex (`codex`)** — `codex exec --json` + `codex exec resume --json` multi-turn support.
   - **Extensible adapter registry** — register custom CLI adapters via `require("instant-mate.adapters").register(...)` (Claude Code adapter planned for Phase 2).
+- **Unified Agent / Model / Effort popup (`gm` / `:InstantMateModel`)** — switch agents (`H/L`), pick per-agent models (`j/k`), and adjust reasoning effort (`h/l`) in one centered floating popup. Fetches live eligible models from `agy models`, switches models mid-session without losing history, switches agents while keeping previous output visible, and persists both your selected agent and per-agent model/effort across Neovim restarts via `stdpath("state")`.
 - **One-key code block yank** — press `gy` inside any Markdown code fence in the output pane to copy it to the system clipboard (`+`).
 
 ---
@@ -79,7 +80,7 @@ Verify your setup anytime with:
 ```lua
 {
   "toyseed/instant-mate.nvim", -- or use `dir = "/path/to/instant-mate.nvim"` for local dev
-  cmd = { "InstantMate", "InstantMateSelect", "InstantMateClose" },
+  cmd = { "InstantMate", "InstantMateSelect", "InstantMateModel", "InstantMateClose" },
   keys = {
     { "<leader>im", mode = { "n", "x" }, desc = "InstantMate: Open / Focus / Attach" },
     { "<leader>iM", mode = { "n", "x" }, desc = "InstantMate: Select Agent" },
@@ -106,8 +107,9 @@ nvim -c "set rtp+=/path/to/instant-mate.nvim" \
 
 | Command | Description |
 | :--- | :--- |
-| `:InstantMate [agent]` | Open panel (or smart-toggle focus / attach Visual selection if already open). Optional `[agent]`: `auto`, `antigravity`, `codex`. |
-| `:InstantMateSelect` | Choose from installed agents via `vim.ui.select` and start a session. |
+| `:InstantMate [agent]` | Open panel (or smart-toggle focus / attach Visual selection if already open). Passing `[agent]` (`antigravity`, `codex`, `auto`) switches to and persists that default agent. |
+| `:InstantMateSelect` | Choose from installed agents via `vim.ui.select`, switch/start a session, and persist the selected agent. |
+| `:InstantMateModel [agent]` | Open the unified Agent / Model / Effort popup (`H/L` agent, `j/k` model, `h/l` effort, `<CR>` apply, `r` refresh). Persists selected agent and per-agent model/effort across Neovim restarts. |
 | `:InstantMateClose` | Close the panel and permanently terminate the session. |
 | `:checkhealth instant-mate` | Check Neovim version and available agent CLIs. |
 
@@ -132,6 +134,7 @@ nvim -c "set rtp+=/path/to/instant-mate.nvim" \
 | Output / Input (Normal) | `<C-w>h` / `<C-w>p` | Move focus back to editor (keeps session) |
 | Output (Normal) | `i` / `a` | Jump to Input pane in Insert mode |
 | Output (Normal) | `gy` | Yank Markdown code block under cursor to `+` register |
+| Output / Input (Normal) | `gm` | Open unified Agent / Model / Effort selector popup |
 | Output / Input (All) | `<Esc>` | **Unmapped** (100% native Vim) |
 
 ---
@@ -148,6 +151,9 @@ require("instant-mate").setup({
 
   -- "readonly" (recommended default) | "edit"
   permission_mode = "readonly",
+  -- Persist popup model/effort selections to stdpath("state")/instant-mate/state.json
+  persist_selection = true,
+  state_file = nil,
 
   ui = {
     layout = "right_split",
@@ -170,21 +176,23 @@ require("instant-mate").setup({
     antigravity = {
       cmd = "agy",
       model = nil,
-      -- Example: lower reasoning effort for snappier Q&A
-      -- extra_args = { "--effort", "low" },
+      effort = nil, -- "none" | "low" | "medium" | "high" | "xhigh" | "max"
+      models = nil, -- optional fallback model list
       extra_args = {},
     },
     codex = {
       cmd = "codex",
       model = nil,
+      effort = nil, -- "minimal" | "low" | "medium" | "high" | "xhigh"
+      models = nil, -- optional custom model presets for the popup
       sandbox = "read-only",
-      -- Example: lower reasoning effort
-      -- extra_args = { "-c", 'model_reasoning_effort="low"' },
       extra_args = {},
     },
     claude = {
       cmd = "claude",
       model = nil,
+      effort = nil,
+      models = nil,
       allowed_tools = { "Read", "Grep", "Glob" },
       extra_args = {},
     },
@@ -194,6 +202,7 @@ require("instant-mate").setup({
   keymaps = {
     toggle = "<leader>im",
     select_agent = "<leader>iM",
+    select_model = false, -- optional global keymap (panel `gm` and `:InstantMateModel` always work)
     close = "<leader>iq",
   },
 })

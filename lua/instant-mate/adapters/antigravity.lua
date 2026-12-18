@@ -13,6 +13,190 @@ function M.is_available(agent_cfg)
   return base.is_executable(cmd)
 end
 
+local EFFORT_ORDER = {
+  default = 0,
+  none = 1,
+  low = 2,
+  medium = 3,
+  high = 4,
+  xhigh = 5,
+  max = 6,
+}
+
+M.default_efforts = { "default", "none", "low", "medium", "high", "xhigh", "max" }
+
+---@type table<string, InstantMateModelItem[]>
+local models_cache = {}
+
+function M.clear_models_cache()
+  models_cache = {}
+end
+
+---@param model? string
+---@param effort? string
+---@return boolean
+local function model_encodes_effort(model, effort)
+  if type(model) ~= "string" or type(effort) ~= "string" or effort == "" then
+    return false
+  end
+  local suffix = "-" .. effort:lower()
+  return model:lower():sub(-#suffix) == suffix
+end
+
+---@param effort_list string[]
+local function sort_efforts(effort_list)
+  table.sort(effort_list, function(a, b)
+    local oa = EFFORT_ORDER[a:lower()] or 99
+    local ob = EFFORT_ORDER[b:lower()] or 99
+    if oa ~= ob then
+      return oa < ob
+    end
+    return a < b
+  end)
+end
+
+---@param raw string
+---@return InstantMateModelItem[]
+function M.parse_models_output(raw)
+  if type(raw) ~= "string" or raw == "" then
+    return {}
+  end
+
+  local groups = {}
+  local order = {}
+
+  for line in raw:gmatch("[^\n]+") do
+    -- Strip terminal carriage-return spinner frames and ANSI escape codes
+    local cleaned = line:match(".*\r(.*)$") or line
+    cleaned = cleaned:gsub("\27%[[0-9;]*[A-Za-z]", "")
+    cleaned = vim.trim(cleaned)
+    -- Non-TTY piped `agy models` uses single-tab separation; TTY uses 2+ spaces.
+    local id, label = cleaned:match("^([%w%._%-]+)\t+(.+)$")
+    if not id then
+      id, label = cleaned:match("^([%w%._%-]+)%s%s+(.+)$")
+    end
+    if id and label then
+      label = vim.trim(label)
+      local base_id, eff = id:match("^(.+)%-([%a]+)$")
+      local eff_lower = eff and eff:lower() or nil
+      if base_id and eff_lower and EFFORT_ORDER[eff_lower] and eff_lower ~= "default" then
+        local base_label = label:gsub("%s*%([%a]+%)%s*$", "")
+        base_label = vim.trim(base_label)
+        if base_label == "" then
+          base_label = base_id
+        end
+
+        local grp = groups[base_id]
+        if not grp then
+          grp = {
+            id = base_id,
+            label = base_label,
+            efforts = {},
+            variants = {},
+          }
+          groups[base_id] = grp
+          table.insert(order, base_id)
+        end
+        if not grp.variants[eff_lower] then
+          grp.variants[eff_lower] = id
+          table.insert(grp.efforts, eff_lower)
+        end
+      else
+        if not groups[id] then
+          groups[id] = {
+            id = id,
+            label = label,
+            efforts = {},
+            variants = {},
+          }
+          table.insert(order, id)
+        end
+      end
+    end
+  end
+
+  local result = {}
+  for _, key in ipairs(order) do
+    local grp = groups[key]
+    if #grp.efforts > 0 then
+      sort_efforts(grp.efforts)
+    end
+    table.insert(result, grp)
+  end
+  return result
+end
+
+---@param configured? (string|table)[]
+---@return InstantMateModelItem[]
+local function normalize_configured_models(configured)
+  if type(configured) ~= "table" or #configured == 0 then
+    return {}
+  end
+  local out = {}
+  for _, item in ipairs(configured) do
+    if type(item) == "string" and item ~= "" then
+      table.insert(out, {
+        id = item,
+        label = item,
+        efforts = vim.deepcopy(M.default_efforts),
+        variants = {},
+      })
+    elseif type(item) == "table" and type(item.id) == "string" and item.id ~= "" then
+      table.insert(out, {
+        id = item.id,
+        label = item.label or item.id,
+        efforts = item.efforts or vim.deepcopy(M.default_efforts),
+        variants = item.variants or {},
+      })
+    end
+  end
+  return out
+end
+
+---Asynchronously fetch available models from `agy models` (cached per Neovim session).
+---@param agent_cfg? InstantMateAgentConfig
+---@param callback fun(items: InstantMateModelItem[], err?: string)
+---@param opts? { force_refresh?: boolean, cwd?: string }
+function M.list_models(agent_cfg, callback, opts)
+  opts = opts or {}
+  local cmd = (agent_cfg and agent_cfg.cmd) or M.binary
+
+  if not opts.force_refresh and models_cache[cmd] and #models_cache[cmd] > 0 then
+    callback(vim.deepcopy(models_cache[cmd]), nil)
+    return
+  end
+
+  local fallback = normalize_configured_models(agent_cfg and agent_cfg.models)
+  local ok_exec = base.is_executable(cmd)
+  if not ok_exec then
+    callback(fallback, string.format("'%s' is not executable", cmd))
+    return
+  end
+
+  local ok_sys, sys_err = pcall(vim.system, { cmd, "models" }, {
+    text = true,
+    cwd = opts.cwd or vim.fn.getcwd(),
+  }, vim.schedule_wrap(function(res)
+    local parsed = M.parse_models_output((res and res.stdout) or "")
+    if #parsed > 0 then
+      models_cache[cmd] = parsed
+      callback(vim.deepcopy(parsed), nil)
+    elseif #fallback > 0 then
+      callback(fallback, nil)
+    else
+      local msg = vim.trim((res and res.stderr) or "")
+      if msg == "" then
+        msg = string.format("agy models returned no models (exit %d)", (res and res.code) or -1)
+      end
+      callback({}, msg)
+    end
+  end))
+
+  if not ok_sys then
+    callback(fallback, tostring(sys_err))
+  end
+end
+
 ---@param opts InstantMateSessionOpts
 ---@param resume_id? string
 ---@return string, string[]
@@ -38,6 +222,13 @@ function M.build_command(opts, resume_id)
   if agent_cfg.model and agent_cfg.model ~= "" then
     table.insert(args, "--model")
     table.insert(args, agent_cfg.model)
+  end
+
+  if agent_cfg.effort and agent_cfg.effort ~= "" and agent_cfg.effort ~= "default" then
+    if not model_encodes_effort(agent_cfg.model, agent_cfg.effort) then
+      table.insert(args, "--effort")
+      table.insert(args, agent_cfg.effort)
+    end
   end
 
   if type(agent_cfg.extra_args) == "table" then
@@ -348,6 +539,20 @@ function M.create_session(opts)
     state.turn_active = false
     active_callbacks = nil
     if proc then
+      proc:terminate(500)
+      proc = nil
+    end
+  end
+
+  function session:update_config(new_agent_cfg)
+    if state.closed then
+      return
+    end
+    opts.agent_config = vim.deepcopy(new_agent_cfg or {})
+    -- Terminate idle persistent process so next send() respawns with --resume <conversation_id>
+    -- and the newly selected model/effort flags.
+    if proc and not state.turn_active then
+      state.cancelling = true
       proc:terminate(500)
       proc = nil
     end

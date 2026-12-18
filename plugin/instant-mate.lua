@@ -44,6 +44,22 @@ end, {
   desc = "Select an installed coding agent and open instant-mate panel",
 })
 
+vim.api.nvim_create_user_command("InstantMateModel", function(cmd_opts)
+  local agent = (cmd_opts.args and cmd_opts.args ~= "") and vim.trim(cmd_opts.args) or nil
+  require("instant-mate").select_model({
+    agent = agent,
+  })
+end, {
+  nargs = "?",
+  desc = "Select model and reasoning effort via popup",
+  complete = function(arg_lead)
+    local names = require("instant-mate.adapters").list_names()
+    return vim.tbl_filter(function(name)
+      return vim.startswith(name, arg_lead)
+    end, names)
+  end,
+})
+
 vim.api.nvim_create_user_command("InstantMateClose", function()
   require("instant-mate").close()
 end, {
