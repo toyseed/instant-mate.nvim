@@ -54,6 +54,7 @@ Most Neovim AI plugins aim to be full agentic IDEs — managing persistent chat 
   - **Codex (`codex`)** — `codex exec --json` + `codex exec resume --json` multi-turn support.
   - **Extensible adapter registry** — register custom CLI adapters via `require("instant-mate.adapters").register(...)` (Claude Code adapter planned for Phase 2).
 - **Unified Agent / Model / Effort popup (`gm` / `:InstantMateModel`)** — switch agents (`H/L`), pick per-agent models (`j/k`), and adjust reasoning effort (`h/l`) in one centered floating popup. Fetches live eligible models dynamically (`agy models` / `codex debug models`), switches models mid-session without losing history, switches agents while keeping previous output visible, and persists both your selected agent and per-agent model/effort across Neovim restarts via `stdpath("state")`.
+- **Jump to `file:line` in editor (`gf` / `<CR>`)** — press `gf` or `<CR>` on any file reference in the output pane to jump directly to that file and line in your left editor window without closing the panel.
 - **One-key code block yank** — press `gy` inside any Markdown code fence in the output pane to copy it to the system clipboard (`+`).
 
 ---
@@ -134,6 +135,7 @@ nvim -c "set rtp+=/path/to/instant-mate.nvim" \
 | Output / Input (Normal) | `<C-w>h` / `<C-w>p` | Move focus back to editor (keeps session) |
 | Output (Normal) | `i` / `a` | Jump to Input pane in Insert mode |
 | Output (Normal) | `gy` | Yank Markdown code block under cursor to `+` register |
+| Output (Normal) | `gf` / `<CR>` | Jump to `file:line` reference under cursor in editor window |
 | Output / Input (Normal) | `gm` | Open unified Agent / Model / Effort selector popup |
 | Output / Input (All) | `<Esc>` | **Unmapped** (100% native Vim) |
 

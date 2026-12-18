@@ -98,6 +98,170 @@ function M.calc_width(ui_cfg)
   return math.min(target, max_allowed)
 end
 
+---@param raw_path string
+---@param cwd? string
+---@return string?
+local function resolve_existing_file(raw_path, cwd)
+  if type(raw_path) ~= "string" or raw_path == "" then
+    return nil
+  end
+  if raw_path:match("^https?://") then
+    return nil
+  end
+
+  local cleaned = raw_path
+  if cleaned:sub(1, 7) == "file://" then
+    cleaned = cleaned:sub(8)
+  end
+  if cleaned:sub(1, 2) == "~/" then
+    cleaned = vim.fn.expand(cleaned)
+  end
+
+  local candidates = {}
+  if cleaned:sub(1, 1) == "/" then
+    table.insert(candidates, cleaned)
+  else
+    local rel = cleaned:gsub("^%./", "")
+    if type(cwd) == "string" and cwd ~= "" then
+      table.insert(candidates, cwd:gsub("/+$", "") .. "/" .. rel)
+    end
+    local cur_cwd = vim.fn.getcwd()
+    if cur_cwd ~= "" and cur_cwd ~= cwd then
+      table.insert(candidates, cur_cwd:gsub("/+$", "") .. "/" .. rel)
+    end
+  end
+
+  for _, candidate in ipairs(candidates) do
+    local stat = uv.fs_stat(candidate)
+    if stat and stat.type == "file" then
+      return uv.fs_realpath(candidate) or vim.fs.normalize(candidate)
+    end
+  end
+
+  return nil
+end
+
+---@param token string
+---@param cwd? string
+---@return { path: string, line?: integer, col?: integer }?
+local function parse_file_token(token, cwd)
+  if type(token) ~= "string" or token == "" then
+    return nil
+  end
+
+  -- Strip surrounding wrappers/punctuation
+  local s = token:gsub("^[`\"'(<%[]+", ""):gsub("[`\"')>%],.;]+$", "")
+  if s == "" or s:match("^https?://") then
+    return nil
+  end
+
+  local path_part, line_num, col_num
+
+  -- file:///abs/path.lua#L42-L55 or path.lua#L42
+  local p_hash, l_hash = s:match("^(.+)#L(%d+)%-L%d+$")
+  if not p_hash then
+    p_hash, l_hash = s:match("^(.+)#L(%d+)$")
+  end
+  if p_hash and l_hash then
+    path_part = p_hash
+    line_num = tonumber(l_hash)
+  else
+    -- path.lua:42:10
+    local p_lc, l_lc, c_lc = s:match("^(.+):(%d+):(%d+)$")
+    if p_lc then
+      path_part = p_lc
+      line_num = tonumber(l_lc)
+      col_num = tonumber(c_lc)
+    else
+      -- path.lua:42-60 or path.lua:42
+      local p_rng, l_rng = s:match("^(.+):(%d+)%-%d+$")
+      if p_rng then
+        path_part = p_rng
+        line_num = tonumber(l_rng)
+      else
+        local p_l, l_l = s:match("^(.+):(%d+)$")
+        if p_l then
+          path_part = p_l
+          line_num = tonumber(l_l)
+        else
+          path_part = s
+        end
+      end
+    end
+  end
+
+  local resolved = resolve_existing_file(path_part, cwd)
+  if not resolved then
+    return nil
+  end
+
+  return {
+    path = resolved,
+    line = line_num,
+    col = col_num,
+  }
+end
+
+---Extract a verified existing file reference (`path:line[:col]`, `[text](path#L42)`, etc.) from a line.
+---Prefers the candidate under `cursor_col` (0-based), falling back to the first valid reference on the line.
+---@param line string
+---@param cursor_col? integer 0-based byte column
+---@param cwd? string
+---@return { path: string, line?: integer, col?: integer }?
+function M.extract_file_location(line, cursor_col, cwd)
+  if type(line) ~= "string" or line == "" then
+    return nil
+  end
+
+  local col1 = (cursor_col or 0) + 1
+  local candidates = {}
+
+  -- 1. Markdown links: [label](target)
+  local pos = 1
+  while true do
+    local s, e, target = line:find("%[[^%]]*%]%(([^%)%s]+)%)", pos)
+    if not s then
+      break
+    end
+    local parsed = parse_file_token(target, cwd)
+    if parsed then
+      parsed.start_idx = s
+      parsed.end_idx = e
+      table.insert(candidates, parsed)
+    end
+    pos = e + 1
+  end
+
+  -- 2. Inline whitespace-separated tokens (handles `backticks`, bare paths, (parens), etc.)
+  pos = 1
+  while true do
+    local s, e, tok = line:find("(%S+)", pos)
+    if not s then
+      break
+    end
+    local parsed = parse_file_token(tok, cwd)
+    if parsed then
+      parsed.start_idx = s
+      parsed.end_idx = e
+      table.insert(candidates, parsed)
+    end
+    pos = e + 1
+  end
+
+  if #candidates == 0 then
+    return nil
+  end
+
+  for _, c in ipairs(candidates) do
+    if col1 >= c.start_idx and col1 <= c.end_idx then
+      return { path = c.path, line = c.line, col = c.col }
+    end
+  end
+
+  local first = candidates[1]
+  return { path = first.path, line = first.line, col = first.col }
+end
+
 ---@param lines string[]
 ---@param cursor_line integer 1-based
 ---@return string?
@@ -299,6 +463,15 @@ function UI:_setup_keymaps()
   vim.keymap.set("n", "gy", function()
     self:yank_code_block()
   end, { buffer = out_buf, silent = true, desc = "InstantMate: Yank code block under cursor" })
+
+  -- Output pane: gf / <CR> jump to file:line reference in editor window
+  vim.keymap.set("n", "gf", function()
+    self:jump_to_file_under_cursor()
+  end, { buffer = out_buf, silent = true, desc = "InstantMate: Jump to file:line in editor" })
+
+  vim.keymap.set("n", "<CR>", function()
+    self:jump_to_file_under_cursor()
+  end, { buffer = out_buf, silent = true, desc = "InstantMate: Jump to file:line in editor" })
 
   -- Both panes (Normal): gm opens Model & Effort selector popup
   local function bind_select_model(buf)
@@ -757,6 +930,64 @@ function UI:append_notice(msg)
 end
 
 ---@return string?
+function UI:jump_to_file_under_cursor()
+  if not self.output_buf or not vim.api.nvim_buf_is_valid(self.output_buf) then
+    return false
+  end
+  if not self.output_win or not vim.api.nvim_win_is_valid(self.output_win) then
+    return false
+  end
+
+  local cur = vim.api.nvim_win_get_cursor(self.output_win)
+  local line = vim.api.nvim_buf_get_lines(self.output_buf, cur[1] - 1, cur[1], false)[1] or ""
+  local cwd = (self._callbacks.get_cwd and self._callbacks.get_cwd()) or vim.fn.getcwd()
+  local loc = M.extract_file_location(line, cur[2], cwd)
+  if not loc then
+    vim.notify("instant-mate: no file reference found on this line", vim.log.levels.INFO)
+    return false
+  end
+
+  local target_win = nil
+  if self.origin_win and vim.api.nvim_win_is_valid(self.origin_win) and not self:is_panel_win(self.origin_win) then
+    target_win = self.origin_win
+  else
+    for _, w in ipairs(vim.api.nvim_list_wins()) do
+      if not self:is_panel_win(w) then
+        local wcfg = vim.api.nvim_win_get_config(w)
+        if not wcfg or not wcfg.relative or wcfg.relative == "" then
+          target_win = w
+          break
+        end
+      end
+    end
+  end
+
+  if target_win then
+    vim.api.nvim_set_current_win(target_win)
+  else
+    vim.cmd("topleft vsplit")
+    target_win = vim.api.nvim_get_current_win()
+  end
+
+  local cur_buf_path = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(target_win))
+  local cur_real = (cur_buf_path ~= "") and (uv.fs_realpath(cur_buf_path) or vim.fs.normalize(cur_buf_path)) or ""
+  if cur_real ~= loc.path then
+    vim.cmd("edit " .. vim.fn.fnameescape(loc.path))
+  end
+
+  local buf = vim.api.nvim_win_get_buf(target_win)
+  local max_line = math.max(1, vim.api.nvim_buf_line_count(buf))
+  local target_line = loc.line and math.max(1, math.min(loc.line, max_line)) or nil
+  if target_line then
+    local target_col = math.max(0, (loc.col or 1) - 1)
+    pcall(vim.api.nvim_win_set_cursor, target_win, { target_line, target_col })
+    pcall(vim.cmd, "normal! zz")
+  end
+
+  self.origin_win = target_win
+  return true
+end
+
 function UI:yank_code_block()
   if not self.output_buf or not vim.api.nvim_buf_is_valid(self.output_buf) then
     return nil

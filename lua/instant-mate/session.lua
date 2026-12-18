@@ -115,6 +115,9 @@ function M.create(opts)
           opts.on_select_model()
         end
       end,
+      get_cwd = function()
+        return (self.context and self.context.cwd) or self._session_cwd or vim.fn.getcwd()
+      end,
       is_streaming = function()
         return self:is_streaming()
       end,

@@ -540,3 +540,69 @@ T.test("live context tracks editor cursor, buffer switch, direct Visual jump, an
   adapters.reset_defaults()
   vim.fn.delete(tmpdir, "rf")
 end)
+
+T.test("Output pane gf and <CR> jump to referenced file:line in editor window", function()
+  reset_editor()
+  local mock, calls = make_mock_adapter()
+  adapters.register(mock)
+  im.setup({ default_agent = "mock", persist_selection = false })
+
+  local tmpdir = vim.fn.tempname()
+  vim.fn.mkdir(tmpdir .. "/.git", "p")
+  vim.fn.mkdir(tmpdir .. "/src", "p")
+  local file_a = tmpdir .. "/src/first.lua"
+  local file_b = tmpdir .. "/src/second.lua"
+  vim.fn.writefile({ "line 1", "line 2", "line 3" }, file_a)
+  vim.fn.writefile({ "b1", "b2", "b3", "b4", "b5", "b6" }, file_b)
+
+  local uv = vim.uv or vim.loop
+  local real_b = uv.fs_realpath(file_b) or file_b
+
+  -- Pure extraction tests
+  local loc1 = ui_mod.extract_file_location("Check `src/second.lua:4` for details.", 10, tmpdir)
+  T.assert_true(loc1 ~= nil)
+  T.assert_eq(loc1.path, real_b)
+  T.assert_eq(loc1.line, 4)
+
+  local loc_md = ui_mod.extract_file_location("See [second](file://" .. file_b .. "#L5-L6)", 5, tmpdir)
+  T.assert_true(loc_md ~= nil)
+  T.assert_eq(loc_md.path, real_b)
+  T.assert_eq(loc_md.line, 5)
+
+  local loc_url = ui_mod.extract_file_location("Visit https://example.com:8080/foo.lua:10", 10, tmpdir)
+  T.assert_eq(loc_url, nil, "ignores http/https URLs")
+
+  -- Live jump test via Output pane gf / <CR>
+  vim.cmd("edit " .. vim.fn.fnameescape(file_a))
+  local editor_win = vim.api.nvim_get_current_win()
+  local sess = im.toggle()
+  sess:submit("Where is b5?")
+  calls.last_callbacks.on_text_delta("Look at `src/second.lua:5` right here.")
+  calls.last_callbacks.on_done()
+
+  vim.cmd("stopinsert")
+  vim.api.nvim_set_current_win(sess.ui.output_win)
+  -- Find the line containing `src/second.lua:5`
+  local out_lines = vim.api.nvim_buf_get_lines(sess.ui.output_buf, 0, -1, false)
+  local target_lnum = nil
+  for i, l in ipairs(out_lines) do
+    if l:find("src/second.lua:5", 1, true) then
+      target_lnum = i
+      break
+    end
+  end
+  T.assert_true(target_lnum ~= nil, "found reference line in output buffer")
+  vim.api.nvim_win_set_cursor(sess.ui.output_win, { target_lnum, 0 })
+
+  local jumped = sess.ui:jump_to_file_under_cursor()
+  T.assert_true(jumped, "jumped to file reference")
+  T.assert_eq(vim.api.nvim_get_current_win(), editor_win, "reused origin editor window")
+  local jumped_path = uv.fs_realpath(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(editor_win)))
+  T.assert_eq(jumped_path, real_b, "opened src/second.lua in editor")
+  T.assert_eq(vim.api.nvim_win_get_cursor(editor_win)[1], 5, "moved cursor to line 5")
+  T.assert_true(sess:is_open(), "panel stays open after jumping")
+
+  im.close()
+  adapters.reset_defaults()
+  vim.fn.delete(tmpdir, "rf")
+end)
