@@ -145,3 +145,30 @@ T.test("context capture handles unnamed scratch buffer and external paths", func
 
   vim.cmd("bwipeout!")
 end)
+
+T.test("format_prompt includes Read-Only Q&A mode notice on Turn 1 only in readonly mode", function()
+  config.reset()
+  local root, file = create_temp_project()
+
+  vim.cmd("enew!")
+  vim.cmd("edit " .. vim.fn.fnameescape(file))
+  local ctx = context.capture({ winid = vim.api.nvim_get_current_win() })
+
+  -- Turn 1 in readonly mode includes notice
+  local p1 = context.format_prompt(ctx, "How should I fix this?")
+  T.assert_match(p1, "%[Mode: Read%-Only Q&A%]")
+  T.assert_match(p1, "strictly read%-only")
+
+  -- Follow-up attachment omits notice
+  local p_follow = context.format_prompt(ctx, "And this?", { followup_attachment = true })
+  T.assert_false(p_follow:find("%[Mode: Read%-Only Q&A%]") ~= nil, "omitted on follow-up")
+
+  -- Edit mode omits readonly notice
+  config.setup({ permission_mode = "edit" })
+  local p_edit = context.format_prompt(ctx, "Fix this")
+  T.assert_false(p_edit:find("%[Mode: Read%-Only Q&A%]") ~= nil, "omitted in edit mode")
+
+  config.reset()
+  vim.cmd("bwipeout!")
+  vim.fn.delete(root, "rf")
+end)

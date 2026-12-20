@@ -209,6 +209,10 @@ function M.build_command(opts, thread_id)
       "-c",
       string.format('sandbox_mode="%s"', sandbox),
     }
+    if opts.permission_mode ~= "edit" then
+      table.insert(args, "-c")
+      table.insert(args, 'approval_policy="never"')
+    end
     if agent_cfg.model and agent_cfg.model ~= "" then
       table.insert(args, "-m")
       table.insert(args, agent_cfg.model)
@@ -234,6 +238,10 @@ function M.build_command(opts, thread_id)
       "-C",
       opts.cwd,
     }
+    if opts.permission_mode ~= "edit" then
+      table.insert(args, "-c")
+      table.insert(args, 'approval_policy="never"')
+    end
     if agent_cfg.model and agent_cfg.model ~= "" then
       table.insert(args, "-m")
       table.insert(args, agent_cfg.model)

@@ -341,6 +341,9 @@ function M.format_label(ctx)
   return path
 end
 
+M.READONLY_INSTRUCTION =
+  "This session is strictly read-only. Do not attempt to edit/write files, request plan approval, or run mutating shell commands. If code changes are helpful, show them directly in your response."
+
 ---@param ctx? InstantMateContext
 ---@param question string
 ---@param opts? { followup_attachment?: boolean }
@@ -351,8 +354,15 @@ function M.format_prompt(ctx, question, opts)
     return question
   end
 
-  local ctx_cfg = config.get().context
+  local cfg = config.get()
+  local ctx_cfg = cfg.context
   local parts = {}
+
+  if not opts.followup_attachment and cfg.permission_mode ~= "edit" then
+    table.insert(parts, "[Mode: Read-Only Q&A]")
+    table.insert(parts, M.READONLY_INSTRUCTION)
+    table.insert(parts, "")
+  end
 
   table.insert(parts, opts.followup_attachment and "[Additional Editor Context]" or "[Editor Context]")
 

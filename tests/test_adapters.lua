@@ -159,6 +159,8 @@ T.test("codex.build_command builds turn 1 exec and turn 2 resume commands", func
     "read-only",
     "-C",
     "/repo",
+    "-c",
+    'approval_policy="never"',
     "-m",
     "o3",
     "-",
@@ -177,6 +179,8 @@ T.test("codex.build_command builds turn 1 exec and turn 2 resume commands", func
     "--skip-git-repo-check",
     "-c",
     'sandbox_mode="read-only"',
+    "-c",
+    'approval_policy="never"',
     "01a284fe-47d4-7a61-ac7c-6b4c42353ecb",
     "-",
   })
