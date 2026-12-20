@@ -6,6 +6,9 @@ A lightweight, **ephemeral, read-only AI Q&A side panel** for Neovim.
 
 Open a right 1/3 native split while reading code, ask a quick question with your current file path and Visual selection automatically attached, follow up as needed, and close the panel to cleanly end the session and its background process.
 
+> [!NOTE]
+> **Current Support Status:** Reliable end-to-end operation is currently verified primarily with **Antigravity (`agy`)**. **Codex (`codex`)** is implemented as experimental and has limited live verification; other agents are not built-in yet.
+
 ```text
 ┌─────────────────── Editor (2/3) ───────────────────┬─ instant-mate [agy] · src/auth.ts:10-35 ── ⠋ ┐
 │  10  async function refreshToken() {               │ ## You                                       │
@@ -50,9 +53,9 @@ Most Neovim AI plugins aim to be full agentic IDEs — managing persistent chat 
   - Only sends updated context on a turn when your file, cursor line, or Visual selection actually changed — keeping follow-up questions lean.
   - Works seamlessly whether you press `<leader>im` from Visual mode or jump straight into the panel with `<C-w>l` / mouse click.
 - **Multi-turn streaming** via official headless JSONL CLI interfaces:
-  - **Antigravity (`agy`)** — persistent NDJSON `stream-json` process with live tool indicators and session continuity.
-  - **Codex (`codex`)** — `codex exec --json` + `codex exec resume --json` multi-turn support.
-  - **Extensible adapter registry** — register custom CLI adapters via `require("instant-mate.adapters").register(...)` (Claude Code adapter planned for Phase 2).
+  - **Antigravity (`agy`)** *(Verified)* — persistent NDJSON `stream-json` process with live tool indicators, sandboxed read-only shell commands, and session continuity.
+  - **Codex (`codex`)** *(Experimental)* — `codex exec --json` + `codex exec resume --json` multi-turn support (implemented and unit-tested, but not yet thoroughly verified in live sessions).
+  - **Extensible adapter registry** — register custom CLI adapters via `require("instant-mate.adapters").register(...)` (Claude Code adapter planned).
 - **Unified Agent / Model / Effort popup (`gm` / `:InstantMateModel`)** — switch agents (`H/L`), pick per-agent models (`j/k`), and adjust reasoning effort (`h/l`) in one centered floating popup. Fetches live eligible models dynamically (`agy models` / `codex debug models`), switches models mid-session without losing history, switches agents while keeping previous output visible, and persists both your selected agent and per-agent model/effort across Neovim restarts via `stdpath("state")`.
 - **Jump to `file:line` in editor (`gf` / `<CR>`)** — press `gf` or `<CR>` on any file reference in the output pane to jump directly to that file and line in your left editor window without closing the panel.
 - **One-key code block yank** — press `gy` inside any Markdown code fence in the output pane to copy it to the system clipboard (`+`).
@@ -63,8 +66,12 @@ Most Neovim AI plugins aim to be full agentic IDEs — managing persistent chat 
 
 - **Neovim `>= 0.10.0`**
 - At least one supported coding agent CLI installed and authenticated locally:
-  - [`agy`](https://antigravity.google) (Google Antigravity CLI)
-  - [`codex`](https://github.com/openai/codex) (OpenAI Codex CLI)
+
+| Agent | CLI | Status | Notes |
+| :--- | :--- | :--- | :--- |
+| **Antigravity** | [`agy`](https://antigravity.google) | **Verified (Primary)** | Actively tested end-to-end in live Neovim sessions |
+| **Codex** | [`codex`](https://github.com/openai/codex) | **Experimental** | Adapter & unit tests implemented; limited live verification |
+| **Claude Code** | `claude` | **Planned** | Not built-in yet; custom adapters supported via registry |
 
 Verify your setup anytime with:
 

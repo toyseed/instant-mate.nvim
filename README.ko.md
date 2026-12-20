@@ -6,6 +6,9 @@ Neovim용 경량 **일회성(Ephemeral) · 읽기 전용 AI Q&A 사이드 패널
 
 코드를 읽다가 우측 1/3 네이티브 분할 패널을 열어 현재 파일 경로와 Visual 선택 영역이 자동 첨부된 상태로 가볍게 질문하고, 꼬리 질문을 이어간 뒤, 패널을 닫으면 세션과 백그라운드 프로세스가 깔끔하게 종료됩니다.
 
+> [!NOTE]
+> **현재 지원 상태:** 현재 정상 동작은 주로 **Antigravity (`agy`)** 환경 기준으로 검증되어 있습니다. **Codex (`codex`)** 어댑터는 실험적(Experimental) 구현 상태로 실환경 검증이 제한적이며, 그 외 에이전트는 아직 내장되어 있지 않습니다.
+
 ```text
 ┌─────────────────── Editor (2/3) ───────────────────┬─ instant-mate [agy] · src/auth.ts:10-35 ── ⠋ ┐
 │  10  async function refreshToken() {               │ ## You                                       │
@@ -50,9 +53,9 @@ Neovim용 경량 **일회성(Ephemeral) · 읽기 전용 AI Q&A 사이드 패널
   - 질문 전송 시 직전 턴과 비교해 파일·커서·선택 영역이 **달라졌을 때만** 새 컨텍스트를 함께 전달해 토큰 낭비를 막습니다.
   - Visual 선택 후 `<leader>im`을 누르든, `<C-w>l`이나 마우스 클릭으로 패널로 바로 넘어가든 선택 영역이 그대로 다음 질문에 반영됩니다.
 - **공식 헤드리스 JSONL 스트리밍 기반 멀티턴 대화**:
-  - **Antigravity (`agy`)** — 상주 NDJSON `stream-json` 프로세스, 실시간 도구 실행 표시, 멀티턴 세션 유지.
-  - **Codex (`codex`)** — `codex exec --json` + `codex exec resume --json` 멀티턴 지원.
-  - **확장 가능한 어댑터 레지스트리** — `require("instant-mate.adapters").register(...)`로 커스텀 CLI 어댑터 등록 가능 (`claude` 어댑터는 Phase 2 예정).
+  - **Antigravity (`agy`)** *(검증됨)* — 상주 NDJSON `stream-json` 프로세스, 실시간 도구 실행 표시, 샌드박스 기반 읽기 전용 명령 허용, 멀티턴 세션 유지.
+  - **Codex (`codex`)** *(실험적)* — `codex exec --json` + `codex exec resume --json` 멀티턴 지원 (구현 및 단위 테스트 완료, 실환경 장시간 검증은 제한적).
+  - **확장 가능한 어댑터 레지스트리** — `require("instant-mate.adapters").register(...)`로 커스텀 CLI 어댑터 등록 가능 (`claude` 어댑터는 추후 지원 예정).
 - **통합 Agent / Model / Effort 팝업 (`gm` / `:InstantMateModel`)** — 중앙 플로팅 팝업 하나에서 에이전트(`H/L`), 에이전트별 모델(`j/k`), 추론 강도(`h/l`)를 한 번에 선택할 수 있습니다(`agy models` 및 `codex debug models` 실시간 동적 조회, 같은 에이전트 내 대화 유지 전환, 다른 에이전트 전환 시 출력창 기록 보존, 선택한 에이전트와 에이전트별 모델/effort 모두 `stdpath("state")` 영속 저장으로 Neovim 재시작 후에도 유지).
 - **응답창 `파일:라인` 즉시 점프 (`gf` / `<CR>`)** — 에이전트 답변에 언급된 파일 경로·라인 위에서 `gf` 또는 `<CR>`을 누르면 패널을 유지한 채 좌측 에디터 창에서 해당 위치로 바로 이동합니다.
 - **원키 코드 블록 복사** — 응답창의 마크다운 코드 펜스 안에서 `gy`를 누르면 시스템 클립보드(`+`)에 복사됩니다.
@@ -63,8 +66,12 @@ Neovim용 경량 **일회성(Ephemeral) · 읽기 전용 AI Q&A 사이드 패널
 
 - **Neovim `>= 0.10.0`**
 - 로컬에 설치 및 로그인된 지원 코딩 에이전트 CLI 중 1개 이상:
-  - [`agy`](https://antigravity.google) (Google Antigravity CLI)
-  - [`codex`](https://github.com/openai/codex) (OpenAI Codex CLI)
+
+| 에이전트 | CLI | 지원 상태 | 비고 |
+| :--- | :--- | :--- | :--- |
+| **Antigravity** | [`agy`](https://antigravity.google) | **검증됨 (주요 지원)** | 실제 Neovim 환경에서 주요 기능 및 스트리밍 동작 검증 완료 |
+| **Codex** | [`codex`](https://github.com/openai/codex) | **실험적 (Experimental)** | 어댑터 및 단위 테스트 구현 완료, 실환경 검증은 제한적 |
+| **Claude Code** | `claude` | **예정** | 아직 내장 미지원 (어댑터 레지스트리로 커스텀 등록 가능) |
 
 설치 상태는 아래 명령으로 언제든 점검할 수 있습니다:
 
