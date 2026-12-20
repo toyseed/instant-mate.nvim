@@ -25,6 +25,40 @@ local EFFORT_ORDER = {
 
 M.default_efforts = { "default", "none", "low", "medium", "high", "xhigh", "max" }
 
+---Read-only shell command prefix rules passed via `agy --settings` in readonly mode
+---so headless `--mode plan` can run inspection commands without interactive prompts.
+M.readonly_allowed_commands = {
+  "command(find)",
+  "command(rg)",
+  "command(grep)",
+  "command(ls)",
+  "command(fd)",
+  "command(tree)",
+  "command(cat)",
+  "command(head)",
+  "command(tail)",
+  "command(wc)",
+  "command(file)",
+  "command(stat)",
+  "command(pwd)",
+  "command(git status)",
+  "command(git diff)",
+  "command(git log)",
+  "command(git show)",
+  "command(git branch)",
+  "command(git rev-parse)",
+  "command(git ls-files)",
+  "command(git blame)",
+}
+
+local TERMINAL_TOOL_STATES = {
+  DONE = true,
+  ERROR = true,
+  FAILED = true,
+  CANCELED = true,
+  CANCELLED = true,
+}
+
 ---@type table<string, InstantMateModelItem[]>
 local models_cache = {}
 
@@ -214,6 +248,20 @@ function M.build_command(opts, resume_id)
     mode,
   }
 
+  if opts.permission_mode ~= "edit" then
+    table.insert(args, "--sandbox")
+    local allow = type(agent_cfg.readonly_commands) == "table" and agent_cfg.readonly_commands
+      or M.readonly_allowed_commands
+    if #allow > 0 then
+      table.insert(args, "--settings")
+      table.insert(args, vim.json.encode({
+        permissions = {
+          allow = allow,
+        },
+      }))
+    end
+  end
+
   if resume_id and resume_id ~= "" then
     table.insert(args, "--resume")
     table.insert(args, resume_id)
@@ -291,11 +339,47 @@ local function extract_tool_detail(tool_info, cwd)
   return nil
 end
 
+---@param tool_info? table
+---@return string?
+local function extract_tool_error(tool_info)
+  if type(tool_info) ~= "table" or tool_info.error == nil then
+    return nil
+  end
+  if type(tool_info.error) == "table" then
+    if type(tool_info.error.message) == "string" and tool_info.error.message ~= "" then
+      return tool_info.error.message
+    end
+  elseif type(tool_info.error) == "string" and tool_info.error ~= "" then
+    return tool_info.error
+  end
+  return nil
+end
+
+---@param denied_actions table
+---@return string
+local function format_denied_actions(denied_actions)
+  local names = {}
+  for _, item in ipairs(denied_actions) do
+    if type(item) == "table" then
+      local display = type(item.display_name) == "string" and item.display_name ~= "" and item.display_name or nil
+      local action = type(item.action) == "string" and item.action ~= "" and item.action or nil
+      if display and action and display ~= action then
+        table.insert(names, string.format("%s (%s)", display, action))
+      elseif display or action then
+        table.insert(names, display or action)
+      end
+    elseif type(item) == "string" and item ~= "" then
+      table.insert(names, item)
+    end
+  end
+  return #names > 0 and table.concat(names, ", ") or "unknown"
+end
+
 ---Pure parser for a single NDJSON line or decoded table from `agy --output-format stream-json`.
 ---Verified against live `agy` CLI output:
 ---  - `{"event":"init","conversation_id":"...","init":{...}}`
----  - `{"event":"step_update","step_update":{"conversation_id":"...","step_index":N,"state":"ACTIVE"|"DONE","step_type":"user_input"|"agent_response"|"tool","text_delta":"...","tool_name":"...","tool_info":{...}}}`
----  - `{"event":"result","result":{"conversation_id":"...","status":"SUCCESS"|"ERROR","response":"...","error":"...","num_turns":N,"usage":{...}}}`
+---  - `{"event":"step_update","step_update":{"conversation_id":"...","step_index":N,"state":"ACTIVE"|"DONE"|"ERROR"|"CANCELED","step_type":"user_input"|"agent_response"|"tool","text_delta":"...","tool_name":"...","tool_info":{...}}}`
+---  - `{"event":"result","result":{"conversation_id":"...","status":"SUCCESS"|"ERROR","response":"...","error":"...","denied_actions":[...],"num_turns":N,"usage":{...}}}`
 ---@param line_or_tbl string|table
 ---@param state table
 ---@param callbacks InstantMateStreamCallbacks
@@ -344,14 +428,35 @@ function M.parse_event(line_or_tbl, state, callbacks)
       end
     elseif su.step_type == "tool" then
       local name = su.tool_name or (type(su.tool_info) == "table" and su.tool_info.name) or "tool"
-      local status = (su.state == "DONE") and "done" or "running"
+      local is_terminal = TERMINAL_TOOL_STATES[su.state] == true
+      local status = is_terminal and "done" or "running"
       local detail = extract_tool_detail(su.tool_info, state.cwd)
-      if callbacks.on_tool_event then
-        callbacks.on_tool_event({
+
+      local tool_err = extract_tool_error(su.tool_info)
+      if tool_err then
+        state.last_tool_error = tool_err
+      end
+
+      local should_emit = true
+      if status == "running" and su.step_index ~= nil then
+        state.seen_tool_steps = state.seen_tool_steps or {}
+        if state.seen_tool_steps[su.step_index] then
+          should_emit = false
+        else
+          state.seen_tool_steps[su.step_index] = true
+        end
+      end
+
+      if should_emit and callbacks.on_tool_event then
+        local tool_ev = {
           status = status,
           name = name,
           detail = detail,
-        })
+        }
+        if is_terminal and su.state ~= "DONE" then
+          tool_ev.ok = false
+        end
+        callbacks.on_tool_event(tool_ev)
       end
     end
     return true
@@ -381,6 +486,29 @@ function M.parse_event(line_or_tbl, state, callbacks)
       end
     end
 
+    if not state.turn_emitted_text then
+      if type(res.denied_actions) == "table" and #res.denied_actions > 0 then
+        local msg = string.format(
+          "Antigravity produced no response because tool permission was denied: %s",
+          format_denied_actions(res.denied_actions)
+        )
+        if state.last_tool_error and state.last_tool_error ~= "" then
+          msg = msg .. " (" .. state.last_tool_error .. ")"
+        end
+        state.turn_active = false
+        if callbacks.on_error then
+          callbacks.on_error(msg)
+        end
+        return true
+      elseif state.last_tool_error and state.last_tool_error ~= "" then
+        state.turn_active = false
+        if callbacks.on_error then
+          callbacks.on_error("Antigravity produced no response after tool error: " .. state.last_tool_error)
+        end
+        return true
+      end
+    end
+
     state.turn_active = false
     if callbacks.on_done then
       callbacks.on_done({
@@ -403,6 +531,8 @@ function M.create_session(opts)
     conversation_id = nil,
     turn_active = false,
     turn_emitted_text = false,
+    last_tool_error = nil,
+    seen_tool_steps = {},
     closed = false,
     cancelling = false,
     stderr_lines = {},
@@ -494,6 +624,8 @@ function M.create_session(opts)
     state.cancelling = false
     state.turn_active = true
     state.turn_emitted_text = false
+    state.last_tool_error = nil
+    state.seen_tool_steps = {}
     active_callbacks = callbacks
 
     local ok, err = ensure_process()

@@ -46,7 +46,7 @@ T.test("base.spawn_process streams stdout and terminates cleanly", function()
   T.assert_false(proc:is_alive())
 end)
 
-T.test("antigravity.build_command enforces readonly plan mode and -p '' ordering", function()
+T.test("antigravity.build_command enforces readonly plan mode, sandboxed readonly commands, and -p '' ordering", function()
   local cmd, args = antigravity.build_command({
     cwd = "/repo",
     permission_mode = "readonly",
@@ -54,13 +54,23 @@ T.test("antigravity.build_command enforces readonly plan mode and -p '' ordering
   }, "conv-123")
 
   T.assert_eq(cmd, "agy")
-  T.assert_eq(args, {
-    "--input-format",
-    "stream-json",
-    "--output-format",
-    "stream-json",
-    "--mode",
-    "plan",
+  T.assert_eq(args[1], "--input-format")
+  T.assert_eq(args[2], "stream-json")
+  T.assert_eq(args[3], "--output-format")
+  T.assert_eq(args[4], "stream-json")
+  T.assert_eq(args[5], "--mode")
+  T.assert_eq(args[6], "plan")
+  T.assert_eq(args[7], "--sandbox")
+  T.assert_eq(args[8], "--settings")
+
+  local settings = vim.json.decode(args[9])
+  T.assert_true(type(settings) == "table" and type(settings.permissions) == "table")
+  T.assert_true(vim.tbl_contains(settings.permissions.allow, "command(find)"), "allows read-only find")
+  T.assert_true(vim.tbl_contains(settings.permissions.allow, "command(rg)"), "allows read-only rg")
+  T.assert_true(vim.tbl_contains(settings.permissions.allow, "command(git status)"), "allows read-only git status")
+
+  local tail = { unpack(args, 10) }
+  T.assert_eq(tail, {
     "--resume",
     "conv-123",
     "--model",
@@ -77,6 +87,8 @@ T.test("antigravity.build_command enforces readonly plan mode and -p '' ordering
     agent_config = { cmd = "agy" },
   })
   T.assert_eq(edit_args[6], "accept-edits")
+  T.assert_false(vim.tbl_contains(edit_args, "--sandbox"), "edit mode does not force --sandbox")
+  T.assert_false(vim.tbl_contains(edit_args, "--settings"), "edit mode does not inject readonly --settings")
 
   local encoded = antigravity.encode_input("hello")
   local decoded = vim.json.decode(vim.trim(encoded))
@@ -142,6 +154,44 @@ T.test("antigravity.parse_event parses real agy stream-json events accurately", 
   local err_line = '{"event":"result","result":{"conversation_id":"e94f7938-2e67-42d4-bf4c-8a26311c3f6c","status":"ERROR","error":"bad input"}}'
   antigravity.parse_event(err_line, state, cb)
   T.assert_eq(errors, { "bad input" })
+end)
+
+T.test("antigravity.parse_event does not duplicate ERROR tools and surfaces denied_actions errors", function()
+  local state = { cwd = "/repo" }
+  local tools = {}
+  local errors = {}
+  local done_count = 0
+
+  local cb = {
+    on_tool_event = function(ev)
+      table.insert(tools, ev)
+    end,
+    on_error = function(e)
+      table.insert(errors, e)
+    end,
+    on_done = function()
+      done_count = done_count + 1
+    end,
+  }
+
+  local lines = {
+    '{"event":"step_update","step_update":{"conversation_id":"conv-denied","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"find src -maxdepth 3 -type f"}}}}',
+    '{"event":"step_update","step_update":{"conversation_id":"conv-denied","step_index":2,"state":"ERROR","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"find src -maxdepth 3 -type f"},"error":{"type":"TOOL_ERROR","message":"permission check failed for command"}}}}',
+    '{"event":"result","result":{"conversation_id":"conv-denied","status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}}',
+  }
+
+  for _, line in ipairs(lines) do
+    T.assert_true(antigravity.parse_event(line, state, cb), "handled line")
+  end
+
+  T.assert_eq(tools, {
+    { status = "running", name = "run_command", detail = "find src -maxdepth 3 -type f" },
+    { status = "done", ok = false, name = "run_command", detail = "find src -maxdepth 3 -type f" },
+  })
+  T.assert_eq(done_count, 0)
+  T.assert_eq(#errors, 1)
+  T.assert_true(errors[1]:find("Bash (command)", 1, true) ~= nil, "mentions denied action")
+  T.assert_true(errors[1]:find("permission check failed for command", 1, true) ~= nil, "includes tool error message")
 end)
 
 T.test("codex.build_command builds turn 1 exec and turn 2 resume commands", function()
