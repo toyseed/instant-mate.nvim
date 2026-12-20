@@ -113,6 +113,7 @@ local function resolve_existing_file(raw_path, cwd)
   if cleaned:sub(1, 7) == "file://" then
     cleaned = cleaned:sub(8)
   end
+  cleaned = cleaned:gsub("%%20", " ")
   if cleaned:sub(1, 2) == "~/" then
     cleaned = vim.fn.expand(cleaned)
   end
@@ -166,25 +167,27 @@ local function parse_file_token(token, cwd)
     path_part = p_hash
     line_num = tonumber(l_hash)
   else
+    -- Strip general markdown heading anchors (e.g. docs/SPEC.md#overview)
+    local no_anchor = s:gsub("#[^#]+$", "")
     -- path.lua:42:10
-    local p_lc, l_lc, c_lc = s:match("^(.+):(%d+):(%d+)$")
+    local p_lc, l_lc, c_lc = no_anchor:match("^(.+):(%d+):(%d+)$")
     if p_lc then
       path_part = p_lc
       line_num = tonumber(l_lc)
       col_num = tonumber(c_lc)
     else
       -- path.lua:42-60 or path.lua:42
-      local p_rng, l_rng = s:match("^(.+):(%d+)%-%d+$")
+      local p_rng, l_rng = no_anchor:match("^(.+):(%d+)%-%d+$")
       if p_rng then
         path_part = p_rng
         line_num = tonumber(l_rng)
       else
-        local p_l, l_l = s:match("^(.+):(%d+)$")
+        local p_l, l_l = no_anchor:match("^(.+):(%d+)$")
         if p_l then
           path_part = p_l
           line_num = tonumber(l_l)
         else
-          path_part = s
+          path_part = no_anchor
         end
       end
     end
@@ -216,8 +219,23 @@ function M.extract_file_location(line, cursor_col, cwd)
   local col1 = (cursor_col or 0) + 1
   local candidates = {}
 
-  -- 1. Markdown links: [label](target)
+  -- 1. Markdown links: [label](<target with spaces>) or [label](target)
   local pos = 1
+  while true do
+    local s, e, target = line:find("%[[^%]]*%]%(<([^>]+)>%)", pos)
+    if not s then
+      break
+    end
+    local parsed = parse_file_token(target, cwd)
+    if parsed then
+      parsed.start_idx = s
+      parsed.end_idx = e
+      table.insert(candidates, parsed)
+    end
+    pos = e + 1
+  end
+
+  pos = 1
   while true do
     local s, e, target = line:find("%[[^%]]*%]%(([^%)%s]+)%)", pos)
     if not s then
@@ -351,6 +369,7 @@ function M.create(opts)
     _spinner_idx = 1,
     _augroup = nil,
     _closing = false,
+    _restoring_buf = false,
     _last_block = nil,
     _callbacks = opts.callbacks or {},
   }, UI)
@@ -368,18 +387,27 @@ function UI:_open_windows()
   local width = M.calc_width(ui_cfg)
 
   -- Create scratch output buffer
+  -- Use a dedicated filetype so external markdown ftplugins/LSPs (e.g. obsidian.nvim,
+  -- follow-md-links, marksman) cannot hijack <CR>/gf or open files inside the output pane.
+  -- Keep bufhidden = "hide" so a foreign buffer swap can never wipe output_buf before close().
   local out_buf = vim.api.nvim_create_buf(false, true)
   vim.bo[out_buf].buftype = "nofile"
-  vim.bo[out_buf].bufhidden = "wipe"
+  vim.bo[out_buf].bufhidden = "hide"
   vim.bo[out_buf].swapfile = false
   vim.bo[out_buf].buflisted = false
-  vim.bo[out_buf].filetype = "markdown"
+  vim.bo[out_buf].filetype = "instant-mate-output"
   vim.bo[out_buf].modifiable = false
+  local ts_ok = pcall(vim.treesitter.start, out_buf, "markdown")
+  if not ts_ok then
+    pcall(function()
+      vim.bo[out_buf].syntax = "markdown"
+    end)
+  end
 
   -- Create scratch input buffer
   local in_buf = vim.api.nvim_create_buf(false, true)
   vim.bo[in_buf].buftype = "nofile"
-  vim.bo[in_buf].bufhidden = "wipe"
+  vim.bo[in_buf].bufhidden = "hide"
   vim.bo[in_buf].swapfile = false
   vim.bo[in_buf].buflisted = false
   vim.bo[in_buf].filetype = "instant-mate-input"
@@ -394,6 +422,9 @@ function UI:_open_windows()
   vim.wo[out_win].wrap = true
   vim.wo[out_win].linebreak = true
   vim.wo[out_win].winfixwidth = true
+  if vim.fn.exists("+winfixbuf") == 1 then
+    vim.wo[out_win].winfixbuf = true
+  end
   vim.wo[out_win].number = false
   vim.wo[out_win].relativenumber = false
   vim.wo[out_win].signcolumn = "no"
@@ -411,6 +442,9 @@ function UI:_open_windows()
   vim.wo[in_win].linebreak = true
   vim.wo[in_win].winfixwidth = true
   vim.wo[in_win].winfixheight = true
+  if vim.fn.exists("+winfixbuf") == 1 then
+    vim.wo[in_win].winfixbuf = true
+  end
   vim.wo[in_win].number = false
   vim.wo[in_win].relativenumber = false
   vim.wo[in_win].signcolumn = "no"
@@ -464,8 +498,12 @@ function UI:_setup_keymaps()
     self:yank_code_block()
   end, { buffer = out_buf, silent = true, desc = "InstantMate: Yank code block under cursor" })
 
-  -- Output pane: gf / <CR> jump to file:line reference in editor window
+  -- Output pane: gf / gF / <CR> jump to file:line reference in editor window
   vim.keymap.set("n", "gf", function()
+    self:jump_to_file_under_cursor()
+  end, { buffer = out_buf, silent = true, desc = "InstantMate: Jump to file:line in editor" })
+
+  vim.keymap.set("n", "gF", function()
     self:jump_to_file_under_cursor()
   end, { buffer = out_buf, silent = true, desc = "InstantMate: Jump to file:line in editor" })
 
@@ -572,6 +610,52 @@ function UI:_setup_autocmds()
         return
       end
       self:preserve_width()
+    end,
+  })
+
+  -- Self-healing guard: if any external plugin forces a foreign buffer into output_win or input_win
+  -- (e.g. via nvim_win_set_buf bypassing winfixbuf), immediately restore our scratch buffer and
+  -- redirect the foreign buffer to the left editor window.
+  vim.api.nvim_create_autocmd("BufWinEnter", {
+    group = group,
+    callback = function()
+      if self._closing or self._restoring_buf then
+        return
+      end
+      local cur_win = vim.api.nvim_get_current_win()
+      local expected_buf = nil
+      if cur_win == self.output_win then
+        expected_buf = self.output_buf
+      elseif cur_win == self.input_win then
+        expected_buf = self.input_buf
+      else
+        return
+      end
+
+      local foreign_buf = vim.api.nvim_win_get_buf(cur_win)
+      if not expected_buf or foreign_buf == expected_buf or not vim.api.nvim_buf_is_valid(expected_buf) then
+        return
+      end
+
+      self._restoring_buf = true
+      pcall(function()
+        local has_wfb = vim.fn.exists("+winfixbuf") == 1
+        if has_wfb then
+          vim.wo[cur_win].winfixbuf = false
+        end
+        vim.api.nvim_win_set_buf(cur_win, expected_buf)
+        if has_wfb then
+          vim.wo[cur_win].winfixbuf = true
+        end
+
+        if vim.api.nvim_buf_is_valid(foreign_buf) then
+          local target_win = self:_find_or_create_editor_win()
+          vim.api.nvim_set_current_win(target_win)
+          vim.api.nvim_win_set_buf(target_win, foreign_buf)
+          self.origin_win = target_win
+        end
+      end)
+      self._restoring_buf = false
     end,
   })
 end
@@ -929,7 +1013,43 @@ function UI:append_notice(msg)
   self._last_block = "notice"
 end
 
----@return string?
+---@param winid? integer
+---@return boolean
+local function is_winfixbuf(winid)
+  if not winid or not vim.api.nvim_win_is_valid(winid) then
+    return false
+  end
+  if vim.fn.exists("+winfixbuf") ~= 1 then
+    return false
+  end
+  return vim.wo[winid].winfixbuf == true
+end
+
+---@return integer
+function UI:_find_or_create_editor_win()
+  if
+    self.origin_win
+    and vim.api.nvim_win_is_valid(self.origin_win)
+    and not self:is_panel_win(self.origin_win)
+    and not is_winfixbuf(self.origin_win)
+  then
+    return self.origin_win
+  end
+
+  for _, w in ipairs(vim.api.nvim_list_wins()) do
+    if not self:is_panel_win(w) and not is_winfixbuf(w) then
+      local wcfg = vim.api.nvim_win_get_config(w)
+      if not wcfg or not wcfg.relative or wcfg.relative == "" then
+        return w
+      end
+    end
+  end
+
+  vim.cmd("topleft vsplit")
+  return vim.api.nvim_get_current_win()
+end
+
+---@return boolean
 function UI:jump_to_file_under_cursor()
   if not self.output_buf or not vim.api.nvim_buf_is_valid(self.output_buf) then
     return false
@@ -947,27 +1067,8 @@ function UI:jump_to_file_under_cursor()
     return false
   end
 
-  local target_win = nil
-  if self.origin_win and vim.api.nvim_win_is_valid(self.origin_win) and not self:is_panel_win(self.origin_win) then
-    target_win = self.origin_win
-  else
-    for _, w in ipairs(vim.api.nvim_list_wins()) do
-      if not self:is_panel_win(w) then
-        local wcfg = vim.api.nvim_win_get_config(w)
-        if not wcfg or not wcfg.relative or wcfg.relative == "" then
-          target_win = w
-          break
-        end
-      end
-    end
-  end
-
-  if target_win then
-    vim.api.nvim_set_current_win(target_win)
-  else
-    vim.cmd("topleft vsplit")
-    target_win = vim.api.nvim_get_current_win()
-  end
+  local target_win = self:_find_or_create_editor_win()
+  vim.api.nvim_set_current_win(target_win)
 
   local cur_buf_path = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(target_win))
   local cur_real = (cur_buf_path ~= "") and (uv.fs_realpath(cur_buf_path) or vim.fs.normalize(cur_buf_path)) or ""

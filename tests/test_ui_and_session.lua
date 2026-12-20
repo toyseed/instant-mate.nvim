@@ -102,11 +102,16 @@ T.test("right_split 2-pane UI layout, options, winbar, auto-resize, and VimResiz
   T.assert_eq(vim.api.nvim_win_get_width(out_win), 52)
 
   -- Buffer/window options
-  T.assert_eq(vim.bo[out_buf].filetype, "markdown")
+  T.assert_eq(vim.bo[out_buf].filetype, "instant-mate-output")
   T.assert_eq(vim.bo[out_buf].buftype, "nofile")
+  T.assert_eq(vim.bo[out_buf].bufhidden, "hide")
   T.assert_eq(vim.bo[out_buf].modifiable, false)
   T.assert_eq(vim.wo[out_win].winfixwidth, true)
   T.assert_eq(vim.wo[out_win].wrap, true)
+  if vim.fn.exists("+winfixbuf") == 1 then
+    T.assert_eq(vim.wo[out_win].winfixbuf, true)
+    T.assert_eq(vim.wo[in_win].winfixbuf, true)
+  end
   T.assert_eq(vim.bo[in_buf].buftype, "nofile")
   T.assert_eq(vim.bo[in_buf].modifiable, true)
   T.assert_eq(vim.api.nvim_win_get_height(in_win), 4)
@@ -569,13 +574,24 @@ T.test("Output pane gf and <CR> jump to referenced file:line in editor window", 
   T.assert_eq(loc_md.path, real_b)
   T.assert_eq(loc_md.line, 5)
 
+  local doc_md = tmpdir .. "/guide.md"
+  vim.fn.writefile({ "# Overview", "hello" }, doc_md)
+  local real_doc = uv.fs_realpath(doc_md) or doc_md
+  local loc_anchor = ui_mod.extract_file_location("Read [Guide](guide.md#overview) for context.", 6, tmpdir)
+  T.assert_true(loc_anchor ~= nil)
+  T.assert_eq(loc_anchor.path, real_doc)
+  T.assert_eq(loc_anchor.line, nil)
+
   local loc_url = ui_mod.extract_file_location("Visit https://example.com:8080/foo.lua:10", 10, tmpdir)
   T.assert_eq(loc_url, nil, "ignores http/https URLs")
 
-  -- Live jump test via Output pane gf / <CR>
+  -- Live jump test via Output pane gf / gF / <CR>
   vim.cmd("edit " .. vim.fn.fnameescape(file_a))
   local editor_win = vim.api.nvim_get_current_win()
   local sess = im.toggle()
+  T.assert_true(has_buf_keymap(sess.ui.output_buf, "n", "gf"), "gf bound in output")
+  T.assert_true(has_buf_keymap(sess.ui.output_buf, "n", "gF"), "gF bound in output")
+
   sess:submit("Where is b5?")
   calls.last_callbacks.on_text_delta("Look at `src/second.lua:5` right here.")
   calls.last_callbacks.on_done()
@@ -601,6 +617,35 @@ T.test("Output pane gf and <CR> jump to referenced file:line in editor window", 
   T.assert_eq(jumped_path, real_b, "opened src/second.lua in editor")
   T.assert_eq(vim.api.nvim_win_get_cursor(editor_win)[1], 5, "moved cursor to line 5")
   T.assert_true(sess:is_open(), "panel stays open after jumping")
+
+  -- Output pane buffer protection: :edit inside output_win is blocked by winfixbuf,
+  -- and even a forced nvim_win_set_buf redirects the foreign buffer to editor_win and keeps responses working!
+  vim.api.nvim_set_current_win(sess.ui.output_win)
+  if vim.fn.exists("+winfixbuf") == 1 then
+    local ok_edit = pcall(vim.cmd, "edit " .. vim.fn.fnameescape(doc_md))
+    T.assert_false(ok_edit, ":edit inside output_win blocked by winfixbuf")
+    T.assert_eq(vim.api.nvim_win_get_buf(sess.ui.output_win), sess.ui.output_buf)
+  end
+
+  -- Simulate an external plugin bypassing winfixbuf via low-level nvim_win_set_buf
+  local foreign_buf = vim.fn.bufadd(doc_md)
+  vim.fn.bufload(foreign_buf)
+  if vim.fn.exists("+winfixbuf") == 1 then
+    vim.wo[sess.ui.output_win].winfixbuf = false
+  end
+  vim.api.nvim_win_set_buf(sess.ui.output_win, foreign_buf)
+  vim.api.nvim_exec_autocmds("BufWinEnter", { buffer = foreign_buf })
+
+  T.assert_eq(vim.api.nvim_win_get_buf(sess.ui.output_win), sess.ui.output_buf, "output_win restored to output_buf")
+  T.assert_true(vim.api.nvim_buf_is_valid(sess.ui.output_buf), "output_buf survived hijack attempt")
+  T.assert_eq(vim.api.nvim_win_get_buf(editor_win), foreign_buf, "foreign markdown buffer redirected to editor_win")
+
+  -- Follow-up turn still renders properly in output_buf!
+  sess:submit("Still working?")
+  calls.last_callbacks.on_text_delta("Yes, still alive!")
+  calls.last_callbacks.on_done()
+  local after_text = table.concat(vim.api.nvim_buf_get_lines(sess.ui.output_buf, 0, -1, false), "\n")
+  T.assert_match(after_text, "Yes, still alive!")
 
   im.close()
   adapters.reset_defaults()

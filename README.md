@@ -135,7 +135,7 @@ nvim -c "set rtp+=/path/to/instant-mate.nvim" \
 | Output / Input (Normal) | `<C-w>h` / `<C-w>p` | Move focus back to editor (keeps session) |
 | Output (Normal) | `i` / `a` | Jump to Input pane in Insert mode |
 | Output (Normal) | `gy` | Yank Markdown code block under cursor to `+` register |
-| Output (Normal) | `gf` / `<CR>` | Jump to `file:line` reference under cursor in editor window |
+| Output (Normal) | `gf` / `gF` / `<CR>` | Jump to `file:line` or Markdown file link under cursor in editor window |
 | Output / Input (Normal) | `gm` | Open unified Agent / Model / Effort selector popup |
 | Output / Input (All) | `<Esc>` | **Unmapped** (100% native Vim) |
 
