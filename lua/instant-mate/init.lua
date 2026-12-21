@@ -384,6 +384,19 @@ function M.select_model(opts)
   })
 end
 
+---@return boolean enabled
+function M.toggle_line_numbers()
+  local cfg = config.get()
+  local next_state
+  if active_session and active_session:is_open() and active_session.ui then
+    next_state = active_session.ui:toggle_line_numbers()
+  else
+    next_state = not (cfg.ui.output_number ~= false)
+  end
+  cfg.ui.output_number = next_state
+  return next_state
+end
+
 function M.close()
   if active_session then
     local sess = active_session

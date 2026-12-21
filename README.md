@@ -88,7 +88,7 @@ Verify your setup anytime with:
 ```lua
 {
   "toyseed/instant-mate.nvim", -- or use `dir = "/path/to/instant-mate.nvim"` for local dev
-  cmd = { "InstantMate", "InstantMateSelect", "InstantMateModel", "InstantMateClose" },
+  cmd = { "InstantMate", "InstantMateSelect", "InstantMateModel", "InstantMateToggleNumber", "InstantMateClose" },
   keys = {
     { "<leader>im", mode = { "n", "x" }, desc = "InstantMate: Open / Focus / Attach" },
     { "<leader>iM", mode = { "n", "x" }, desc = "InstantMate: Select Agent" },
@@ -118,6 +118,7 @@ nvim -c "set rtp+=/path/to/instant-mate.nvim" \
 | `:InstantMate [agent]` | Open panel (or smart-toggle focus / attach Visual selection if already open). Passing `[agent]` (`antigravity`, `codex`, `auto`) switches to and persists that default agent. |
 | `:InstantMateSelect` | Choose from installed agents via `vim.ui.select`, switch/start a session, and persist the selected agent. |
 | `:InstantMateModel [agent]` | Open the unified Agent / Model / Effort popup (`H/L` agent, `j/k` model, `h/l` effort, `<CR>` apply, `r` refresh). Persists selected agent and per-agent model/effort across Neovim restarts. |
+| `:InstantMateToggleNumber` | Toggle line numbers in the output pane. |
 | `:InstantMateClose` | Close the panel and permanently terminate the session. |
 | `:checkhealth instant-mate` | Check Neovim version and available agent CLIs. |
 
@@ -171,6 +172,7 @@ require("instant-mate").setup({
     input_height = 4,
     max_input_height = 10,
     show_tool_events = true,
+    output_number = true, -- show line numbers in output pane (toggle with :InstantMateToggleNumber)
   },
 
   context = {

@@ -63,6 +63,7 @@ T.test("plugin/instant-mate.lua registers user commands", function()
   local cmds = vim.api.nvim_get_commands({})
   T.assert_true(cmds.InstantMate ~= nil, ":InstantMate registered")
   T.assert_true(cmds.InstantMateSelect ~= nil, ":InstantMateSelect registered")
+  T.assert_true(cmds.InstantMateToggleNumber ~= nil, ":InstantMateToggleNumber registered")
   T.assert_true(cmds.InstantMateClose ~= nil, ":InstantMateClose registered")
 end)
 
@@ -650,4 +651,52 @@ T.test("Output pane gf and <CR> jump to referenced file:line in editor window", 
   im.close()
   adapters.reset_defaults()
   vim.fn.delete(tmpdir, "rf")
+end)
+
+T.test("Output pane shows line numbers by default and toggles via :InstantMateToggleNumber", function()
+  reset_editor()
+  local mock_adapter = make_mock_adapter()
+  adapters.register(mock_adapter)
+  im.setup({
+    default_agent = "mock",
+    persist_selection = false,
+  })
+
+  local editor_win = vim.api.nvim_get_current_win()
+  vim.go.relativenumber = false
+  vim.wo[editor_win].relativenumber = true
+
+  local sess = im.toggle()
+  local out_win = sess.ui.output_win
+  local in_win = sess.ui.input_win
+
+  -- Visible by default even while focused in input_win (no focus-dependent toggling)
+  T.assert_eq(vim.api.nvim_get_current_win(), in_win)
+  T.assert_eq(vim.wo[out_win].number, true, "line numbers shown by default")
+  T.assert_eq(vim.wo[out_win].relativenumber, true, "mirrors editor relativenumber")
+
+  -- Moving focus between output_win and editor_win keeps line numbers unchanged
+  vim.api.nvim_set_current_win(out_win)
+  T.assert_eq(vim.wo[out_win].number, true)
+  vim.api.nvim_set_current_win(editor_win)
+  T.assert_eq(vim.wo[out_win].number, true, "stays visible when unfocused")
+
+  -- Command toggles line numbers off
+  vim.cmd("InstantMateToggleNumber")
+  T.assert_eq(vim.wo[out_win].number, false, "toggled off by command")
+  T.assert_eq(vim.wo[out_win].relativenumber, false)
+
+  -- Toggled preference persists when reopening panel in same Neovim session
+  im.close()
+  local sess2 = im.toggle()
+  T.assert_eq(vim.wo[sess2.ui.output_win].number, false, "stays off after reopen")
+
+  -- Command toggles line numbers back on
+  vim.wo[editor_win].relativenumber = false
+  vim.cmd("InstantMateToggleNumber")
+  T.assert_eq(vim.wo[sess2.ui.output_win].number, true, "toggled back on by command")
+  T.assert_eq(vim.wo[sess2.ui.output_win].relativenumber, false)
+
+  im.close()
+  adapters.reset_defaults()
 end)

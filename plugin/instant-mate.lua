@@ -60,6 +60,13 @@ end, {
   end,
 })
 
+vim.api.nvim_create_user_command("InstantMateToggleNumber", function()
+  require("instant-mate").toggle_line_numbers()
+end, {
+  nargs = 0,
+  desc = "Toggle line numbers in the instant-mate output pane",
+})
+
 vim.api.nvim_create_user_command("InstantMateClose", function()
   require("instant-mate").close()
 end, {

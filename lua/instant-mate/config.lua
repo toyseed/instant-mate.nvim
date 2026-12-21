@@ -7,6 +7,7 @@ local M = {}
 ---@field input_height integer
 ---@field max_input_height integer
 ---@field show_tool_events boolean
+---@field output_number boolean
 
 ---@class InstantMateContextConfig
 ---@field always_include_filepath boolean
@@ -56,6 +57,7 @@ M.defaults = {
     input_height = 4,
     max_input_height = 10,
     show_tool_events = true,
+    output_number = true,
   },
 
   context = {
@@ -115,6 +117,9 @@ function M.validate(cfg)
   end
   if type(cfg.ui.max_input_height) ~= "number" or cfg.ui.max_input_height < cfg.ui.input_height then
     return false, "ui.max_input_height must be >= ui.input_height"
+  end
+  if type(cfg.ui.output_number) ~= "boolean" then
+    return false, "ui.output_number must be a boolean"
   end
 
   if type(cfg.context) ~= "table" then

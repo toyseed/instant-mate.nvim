@@ -377,6 +377,7 @@ function M.create(opts)
   self:_open_windows()
   self:_setup_keymaps()
   self:_setup_autocmds()
+  self:set_output_line_numbers(self.cfg.ui.output_number ~= false)
   self:update_winbars()
 
   return self
@@ -801,6 +802,35 @@ function UI:focus_input(enter_insert)
   if enter_insert then
     vim.cmd("startinsert")
   end
+end
+
+---@param enabled boolean
+function UI:set_output_line_numbers(enabled)
+  if not self.output_win or not vim.api.nvim_win_is_valid(self.output_win) then
+    return
+  end
+  if enabled then
+    local use_rnu = (vim.go.relativenumber == true)
+    if not use_rnu and self.origin_win and vim.api.nvim_win_is_valid(self.origin_win) then
+      use_rnu = (vim.wo[self.origin_win].relativenumber == true)
+    end
+    vim.wo[self.output_win].number = true
+    vim.wo[self.output_win].relativenumber = use_rnu
+  else
+    vim.wo[self.output_win].number = false
+    vim.wo[self.output_win].relativenumber = false
+  end
+end
+
+---@return boolean enabled
+function UI:toggle_line_numbers()
+  local cur = false
+  if self.output_win and vim.api.nvim_win_is_valid(self.output_win) then
+    cur = (vim.wo[self.output_win].number == true) or (vim.wo[self.output_win].relativenumber == true)
+  end
+  local next_state = not cur
+  self:set_output_line_numbers(next_state)
+  return next_state
 end
 
 function UI:focus_output()

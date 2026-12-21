@@ -88,7 +88,7 @@ Neovim용 경량 **일회성(Ephemeral) · 읽기 전용 AI Q&A 사이드 패널
 ```lua
 {
   "toyseed/instant-mate.nvim", -- 로컬 개발 시 `dir = "/path/to/instant-mate.nvim"` 사용
-  cmd = { "InstantMate", "InstantMateSelect", "InstantMateModel", "InstantMateClose" },
+  cmd = { "InstantMate", "InstantMateSelect", "InstantMateModel", "InstantMateToggleNumber", "InstantMateClose" },
   keys = {
     { "<leader>im", mode = { "n", "x" }, desc = "InstantMate: 열기 / 포커스 / 컨텍스트 첨부" },
     { "<leader>iM", mode = { "n", "x" }, desc = "InstantMate: 에이전트 선택" },
@@ -118,6 +118,7 @@ nvim -c "set rtp+=/path/to/instant-mate.nvim" \
 | `:InstantMate [agent]` | 패널 열기 (이미 열려 있으면 스마트 포커스 전환 / Visual 선택 시 컨텍스트 첨부). `[agent]` (`antigravity`, `codex`, `auto`) 지정 시 해당 에이전트로 전환하고 기본 에이전트로 영속 저장 |
 | `:InstantMateSelect` | 설치된 에이전트 중 `vim.ui.select`로 선택해 세션 시작/전환 (선택한 에이전트 영속 저장) |
 | `:InstantMateModel [agent]` | 통합 Agent / Model / Effort 선택 팝업 열기 (`H/L` 에이전트, `j/k` 모델, `h/l` effort, `<CR>` 적용, `r` 새로고침). 선택한 에이전트 및 에이전트별 모델/effort가 Neovim 재시작 후에도 유지 |
+| `:InstantMateToggleNumber` | 응답창 줄번호 표시 토글 |
 | `:InstantMateClose` | 패널 닫기 및 세션 영구 종료 |
 | `:checkhealth instant-mate` | Neovim 버전 및 에이전트 CLI 가용성 점검 |
 
@@ -171,6 +172,7 @@ require("instant-mate").setup({
     input_height = 4,
     max_input_height = 10,
     show_tool_events = true,
+    output_number = true, -- 응답창 줄번호 기본 표시 (:InstantMateToggleNumber로 토글)
   },
 
   context = {
