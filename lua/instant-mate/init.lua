@@ -384,6 +384,16 @@ function M.select_model(opts)
   })
 end
 
+---@param opts? { opener?: fun(path: string): any, string? }
+---@return boolean ok, string? path_or_err
+function M.open_preview(opts)
+  if not (active_session and active_session:is_open() and active_session.ui) then
+    vim.notify("instant-mate: no active session to preview", vim.log.levels.INFO)
+    return false, "no active session to preview"
+  end
+  return active_session.ui:open_preview(opts)
+end
+
 ---@return boolean enabled
 function M.toggle_line_numbers()
   local cfg = config.get()

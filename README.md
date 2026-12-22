@@ -58,6 +58,7 @@ Most Neovim AI plugins aim to be full agentic IDEs — managing persistent chat 
   - **Extensible adapter registry** — register custom CLI adapters via `require("instant-mate.adapters").register(...)` (Claude Code adapter planned).
 - **Unified Agent / Model / Effort popup (`gm` / `:InstantMateModel`)** — switch agents (`H/L`), pick per-agent models (`j/k`), and adjust reasoning effort (`h/l`) in one centered floating popup. Fetches live eligible models dynamically (`agy models` / `codex debug models`), switches models mid-session without losing history, switches agents while keeping previous output visible, and persists both your selected agent and per-agent model/effort across Neovim restarts via `stdpath("state")`.
 - **Jump to `file:line` in editor (`gf` / `<CR>`)** — press `gf` or `<CR>` on any file reference in the output pane to jump directly to that file and line in your left editor window without closing the panel.
+- **Browser Markdown & Mermaid preview (`go` / `:InstantMatePreview`)** — open the full session Q&A in your browser with rendered Markdown, tables, interactive zoomable Mermaid charts, dark/light toggle, and auto-scroll to your current turn (zero external dependencies via `vim.ui.open`).
 - **One-key code block yank** — press `gy` inside any Markdown code fence in the output pane to copy it to the system clipboard (`+`).
 
 ---
@@ -88,7 +89,7 @@ Verify your setup anytime with:
 ```lua
 {
   "toyseed/instant-mate.nvim", -- or use `dir = "/path/to/instant-mate.nvim"` for local dev
-  cmd = { "InstantMate", "InstantMateSelect", "InstantMateModel", "InstantMateToggleNumber", "InstantMateClose" },
+  cmd = { "InstantMate", "InstantMateSelect", "InstantMateModel", "InstantMatePreview", "InstantMateToggleNumber", "InstantMateClose" },
   keys = {
     { "<leader>im", mode = { "n", "x" }, desc = "InstantMate: Open / Focus / Attach" },
     { "<leader>iM", mode = { "n", "x" }, desc = "InstantMate: Select Agent" },
@@ -118,6 +119,7 @@ nvim -c "set rtp+=/path/to/instant-mate.nvim" \
 | `:InstantMate [agent]` | Open panel (or smart-toggle focus / attach Visual selection if already open). Passing `[agent]` (`antigravity`, `codex`, `auto`) switches to and persists that default agent. |
 | `:InstantMateSelect` | Choose from installed agents via `vim.ui.select`, switch/start a session, and persist the selected agent. |
 | `:InstantMateModel [agent]` | Open the unified Agent / Model / Effort popup (`H/L` agent, `j/k` model, `h/l` effort, `<CR>` apply, `r` refresh). Persists selected agent and per-agent model/effort across Neovim restarts. |
+| `:InstantMatePreview` | Open full rendered Markdown & Mermaid preview of the session in your browser. |
 | `:InstantMateToggleNumber` | Toggle line numbers in the output pane. |
 | `:InstantMateClose` | Close the panel and permanently terminate the session. |
 | `:checkhealth instant-mate` | Check Neovim version and available agent CLIs. |
@@ -145,6 +147,7 @@ nvim -c "set rtp+=/path/to/instant-mate.nvim" \
 | Output (Normal) | `gy` | Yank Markdown code block under cursor to `+` register |
 | Output (Normal) | `gf` / `gF` / `<CR>` | Jump to `file:line` or Markdown file link under cursor in editor window |
 | Output / Input (Normal) | `gm` | Open unified Agent / Model / Effort selector popup |
+| Output / Input (Normal) | `go` | Open full rendered Markdown & Mermaid preview in browser (`:InstantMatePreview`) |
 | Output / Input (All) | `<Esc>` | **Unmapped** (100% native Vim) |
 
 ---

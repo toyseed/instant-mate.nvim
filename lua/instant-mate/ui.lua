@@ -1,4 +1,5 @@
 local uv = vim.uv or vim.loop
+local preview = require("instant-mate.preview")
 
 local M = {}
 
@@ -522,6 +523,15 @@ function UI:_setup_keymaps()
   end
   bind_select_model(out_buf)
   bind_select_model(in_buf)
+
+  -- Both panes (Normal): go opens full rendered Markdown + Mermaid preview in browser
+  local function bind_open_preview(buf)
+    vim.keymap.set("n", "go", function()
+      self:open_preview()
+    end, { buffer = buf, silent = true, desc = "InstantMate: Open response preview in browser" })
+  end
+  bind_open_preview(out_buf)
+  bind_open_preview(in_buf)
 
   -- Input pane: Insert <CR> sends prompt; <S-CR> / <C-j> insert newline
   vim.keymap.set("i", "<CR>", function()
@@ -1139,6 +1149,43 @@ function UI:yank_code_block()
   pcall(vim.fn.setreg, '"', code)
   vim.notify("instant-mate: yanked code block to clipboard", vim.log.levels.INFO)
   return code
+end
+
+---@param opts? { opener?: fun(path: string): any, string? }
+---@return boolean ok, string? path_or_err
+function UI:open_preview(opts)
+  if not self.output_buf or not vim.api.nvim_buf_is_valid(self.output_buf) then
+    vim.notify("instant-mate: no response buffer available", vim.log.levels.WARN)
+    return false, "no response buffer available"
+  end
+
+  local lines = vim.api.nvim_buf_get_lines(self.output_buf, 0, -1, false)
+  local markdown = table.concat(lines, "\n")
+  if vim.trim(markdown) == "" then
+    vim.notify("instant-mate: no response to preview yet", vim.log.levels.INFO)
+    return false, "no response to preview yet"
+  end
+
+  local cursor_line = 1
+  if self.output_win and vim.api.nvim_win_is_valid(self.output_win) then
+    cursor_line = vim.api.nvim_win_get_cursor(self.output_win)[1]
+  end
+  local active_turn = preview.find_turn_index(lines, cursor_line)
+
+  local ok, res = preview.open({
+    markdown = markdown,
+    agent_label = self.agent_label,
+    context_label = self.context_label,
+    active_turn = active_turn,
+    opener = opts and opts.opener or nil,
+  })
+  if not ok then
+    vim.notify("instant-mate: failed to open preview: " .. tostring(res), vim.log.levels.ERROR)
+    return false, res
+  end
+
+  vim.notify("instant-mate: opened response preview in browser", vim.log.levels.INFO)
+  return true, res
 end
 
 ---@param already_closed_win? integer

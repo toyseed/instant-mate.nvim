@@ -58,6 +58,7 @@ Neovim용 경량 **일회성(Ephemeral) · 읽기 전용 AI Q&A 사이드 패널
   - **확장 가능한 어댑터 레지스트리** — `require("instant-mate.adapters").register(...)`로 커스텀 CLI 어댑터 등록 가능 (`claude` 어댑터는 추후 지원 예정).
 - **통합 Agent / Model / Effort 팝업 (`gm` / `:InstantMateModel`)** — 중앙 플로팅 팝업 하나에서 에이전트(`H/L`), 에이전트별 모델(`j/k`), 추론 강도(`h/l`)를 한 번에 선택할 수 있습니다(`agy models` 및 `codex debug models` 실시간 동적 조회, 같은 에이전트 내 대화 유지 전환, 다른 에이전트 전환 시 출력창 기록 보존, 선택한 에이전트와 에이전트별 모델/effort 모두 `stdpath("state")` 영속 저장으로 Neovim 재시작 후에도 유지).
 - **응답창 `파일:라인` 즉시 점프 (`gf` / `<CR>`)** — 에이전트 답변에 언급된 파일 경로·라인 위에서 `gf` 또는 `<CR>`을 누르면 패널을 유지한 채 좌측 에디터 창에서 해당 위치로 바로 이동합니다.
+- **브라우저 마크다운 · Mermaid 미리보기 (`go` / `:InstantMatePreview`)** — 질문·응답 전문을 기본 브라우저(`vim.ui.open`)로 열어 마크다운·표·Mermaid 차트(클릭 확대/축소·SVG 저장)를 깔끔하게 렌더링해 볼 수 있으며, 현재 커서가 위치한 턴으로 자동 스크롤됩니다.
 - **원키 코드 블록 복사** — 응답창의 마크다운 코드 펜스 안에서 `gy`를 누르면 시스템 클립보드(`+`)에 복사됩니다.
 
 ---
@@ -88,7 +89,7 @@ Neovim용 경량 **일회성(Ephemeral) · 읽기 전용 AI Q&A 사이드 패널
 ```lua
 {
   "toyseed/instant-mate.nvim", -- 로컬 개발 시 `dir = "/path/to/instant-mate.nvim"` 사용
-  cmd = { "InstantMate", "InstantMateSelect", "InstantMateModel", "InstantMateToggleNumber", "InstantMateClose" },
+  cmd = { "InstantMate", "InstantMateSelect", "InstantMateModel", "InstantMatePreview", "InstantMateToggleNumber", "InstantMateClose" },
   keys = {
     { "<leader>im", mode = { "n", "x" }, desc = "InstantMate: 열기 / 포커스 / 컨텍스트 첨부" },
     { "<leader>iM", mode = { "n", "x" }, desc = "InstantMate: 에이전트 선택" },
@@ -118,6 +119,7 @@ nvim -c "set rtp+=/path/to/instant-mate.nvim" \
 | `:InstantMate [agent]` | 패널 열기 (이미 열려 있으면 스마트 포커스 전환 / Visual 선택 시 컨텍스트 첨부). `[agent]` (`antigravity`, `codex`, `auto`) 지정 시 해당 에이전트로 전환하고 기본 에이전트로 영속 저장 |
 | `:InstantMateSelect` | 설치된 에이전트 중 `vim.ui.select`로 선택해 세션 시작/전환 (선택한 에이전트 영속 저장) |
 | `:InstantMateModel [agent]` | 통합 Agent / Model / Effort 선택 팝업 열기 (`H/L` 에이전트, `j/k` 모델, `h/l` effort, `<CR>` 적용, `r` 새로고침). 선택한 에이전트 및 에이전트별 모델/effort가 Neovim 재시작 후에도 유지 |
+| `:InstantMatePreview` | 현재 세션의 질문·응답 전문(마크다운 + Mermaid 차트)을 브라우저에서 렌더링해 열기 |
 | `:InstantMateToggleNumber` | 응답창 줄번호 표시 토글 |
 | `:InstantMateClose` | 패널 닫기 및 세션 영구 종료 |
 | `:checkhealth instant-mate` | Neovim 버전 및 에이전트 CLI 가용성 점검 |
@@ -145,6 +147,7 @@ nvim -c "set rtp+=/path/to/instant-mate.nvim" \
 | 응답창 (Normal) | `gy` | 커서가 위치한 마크다운 코드 블록 클립보드(`+`) 복사 |
 | 응답창 (Normal) | `gf` / `gF` / `<CR>` | 답변 내 `파일:라인`·마크다운 파일 링크를 좌측 에디터 창에서 바로 열기 |
 | 응답창 / 입력창 (Normal) | `gm` | 통합 Agent / Model / Effort 선택 팝업 열기 |
+| 응답창 / 입력창 (Normal) | `go` | 질문·응답 전문(마크다운 + Mermaid) 브라우저 미리보기 열기 (`:InstantMatePreview`) |
 | 응답창 / 입력창 (All) | `<Esc>` | **매핑 없음** (100% 순정 Vim 동작 유지) |
 
 ---

@@ -60,6 +60,13 @@ end, {
   end,
 })
 
+vim.api.nvim_create_user_command("InstantMatePreview", function()
+  require("instant-mate").open_preview()
+end, {
+  nargs = 0,
+  desc = "Open rendered Markdown and Mermaid preview of the session in browser",
+})
+
 vim.api.nvim_create_user_command("InstantMateToggleNumber", function()
   require("instant-mate").toggle_line_numbers()
 end, {
